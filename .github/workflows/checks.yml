@@ -91,7 +91,7 @@ jobs:
         run: |
           if [ -f go.mod ]; then echo "present=true" >> "$GITHUB_OUTPUT"
           else echo "present=false" >> "$GITHUB_OUTPUT"; echo "no go.mod yet — skipping"; fi
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.probe.outputs.present == 'true'
         with:
           go-version: '1.27'
@@ -432,7 +432,7 @@ jobs:
         # what made the first hosted run red. The version matches the `go` job:
         # one version for one thing.
         if: runner.environment == 'github-hosted'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
           cache: true
