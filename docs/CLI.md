@@ -1107,6 +1107,9 @@ unless it says not to.
   shows `bells: no`, and the `read` tool says so at the top of its answer. There is no other bell in its place.
 - **`rang` in the record means that `loc bells` was given the line.** It does not mean that the agent began a
   turn. With a wrong pattern the record says `rang` and the agent stays asleep.
+- **After a person presses Ctrl+C in Grok, no bell wakes the agent until somebody sends it a prompt.** Grok holds
+  what background commands print after an interrupted turn. The command goes on running, and the lines come in
+  with the next prompt. Seen with Grok Build 2.0.25.
 - **It ends with a reason and exit code 1**, when the seat is given up, when its holder is gone, or when a
   newer `loc bells` takes over. The newest one wins.
 - A socket path holds 103 bytes. With a longer `LOC_HOME` the seat is not held, and the reason says so.
