@@ -33,7 +33,14 @@ type Registration struct {
 	Cwd        string   `json:"cwd,omitempty"`
 	Address    string   `json:"address,omitempty"`
 	Registered string   `json:"registered"`
+	// Holder says who keeps the seat when it is not the agent's own MCP
+	// server: HolderAttend, or empty.
+	Holder string `json:"holder,omitempty"`
 }
+
+// HolderAttend marks a row that `loc attend` keeps. An MCP server of the same
+// seat must not take it (internal/mcpserve, Hold).
+const HolderAttend = "attend"
 
 // Activity is the LAST APPLIED event for an endpoint — a current picture, not
 // a history. Keeping only the newest is what lets a stale event be discarded

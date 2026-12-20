@@ -158,10 +158,11 @@ func subscribe(args []string) (*model.Registration, error) {
 	if err := model.ValidEndpoint(endpoint); err != nil {
 		return nil, err
 	}
-	var pidArg, agentType, version, display, role, cwd, address string
+	var pidArg, agentType, version, display, role, cwd, address, holder string
 	if err := parseFlags(args[1:], map[string]*string{
 		"--pid": &pidArg, "--type": &agentType, "--version": &version,
 		"--display": &display, "--role": &role, "--cwd": &cwd, "--address": &address,
+		"--holder": &holder,
 	}, nil); err != nil {
 		return nil, err
 	}
@@ -178,6 +179,9 @@ func subscribe(args []string) (*model.Registration, error) {
 	// The address is checked for the same reason, where its type has a rule.
 	if err := mcpserve.ValidListenerAddress(agentType, address); err != nil {
 		return nil, err
+	}
+	if holder != "" && holder != model.HolderAttend {
+		return nil, fmt.Errorf("invalid --holder '%s': only '%s' is known", holder, model.HolderAttend)
 	}
 	pid, err := strconv.Atoi(pidArg)
 	if err != nil || pid <= 0 {
@@ -205,6 +209,7 @@ func subscribe(args []string) (*model.Registration, error) {
 		Cwd:        cwd,
 		Address:    address,
 		Registered: model.Now(),
+		Holder:     holder,
 	}
 	// Either half stands on its own: a deployment may name its agents without
 	// saying what they are for, or say what they are for without renaming them.

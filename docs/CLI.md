@@ -1008,9 +1008,63 @@ env = { LOC_IDENTITY = "<instance>.<agent>", LOC_LISTENER_TYPE = "tmux", LOC_LIS
 `LOC_LISTENER_TYPE` and `LOC_LISTENER_ADDRESS` are required; the server refuses to start without
 them (above). Neither is validated or interpreted — see `subscribe`'s `--type` and `--address`.
 
+**A runtime that replaces its servers.** Some runtimes end an MCP server and start another while the session
+runs, and some start it in a sandbox where `ps` cannot run. With plain `loc mcp` the first costs the
+seat, its queue and its mail, and the second lets the sweep remove a working agent's registration. Then
+nothing wakes the agent. Start such an agent with `loc attend` (below), and configure
+its server as `args = ["mcp", "--tools"]`.
+
+`loc mcp --tools` serves the four tools and holds nothing. It registers no seat, rings no bell, writes
+no pid file, and takes nothing with it when it ends. It needs `LOC_IDENTITY` only. If no `loc attend`
+holds the seat, it says so on stderr and at the top of every `read`. It does not check which agent
+started it: a second agent with `--tools` and the same identity shares the first one's mail.
+
 **The fallback.** A runtime that cannot launch a stdio server uses the command-line verbs directly —
 `loc read`, `loc send`, `loc status`, `loc topics`. What is lost is the automatic registration and
-the bell; something else must then run `subscribe` and `unsubscribe` around the session.
+the bell. `loc attend` gives both back.
+
+---
+
+## attend
+
+```
+loc attend -- <command> [arguments]
+```
+
+Starts an agent and holds its seat for as long as the agent runs, whatever the agent's MCP servers do.
+It reads `LOC_IDENTITY`, `LOC_LISTENER_TYPE` and `LOC_LISTENER_ADDRESS`, as `loc mcp` does.
+
+For Grok Build, start the agent this way:
+
+```
+LOC_IDENTITY=house.bob LOC_LISTENER_TYPE=herdr LOC_LISTENER_ADDRESS=work/bob loc attend -- grok
+```
+
+and put this in its `config.toml`:
+
+```toml
+[mcp_servers.loc]
+command = "loc"
+args = ["mcp", "--tools"]
+env = { LOC_IDENTITY = "house.bob" }
+```
+
+- **The agent takes the place of `loc attend`.** It keeps the process id, the terminal, the signals and the
+  exit code. The registration names the agent itself.
+- **A second process holds the seat.** It registers the seat, rings the bell, and asks once a second
+  whether the agent's process exists. When the agent is gone, it frees the seat and its queue, as `loc mcp`
+  does at the end of a session. It is not the agent's child and has no terminal, so a Ctrl-C does not
+  reach it. It runs outside any sandbox the agent makes for its own servers.
+- **No seat, no agent.** If the seat is held, the broker is down, or the seat is not held within 10 seconds,
+  `loc attend` prints the reason and exits 1. The agent is not started.
+- **Plain `loc mcp` is refused for this seat**, and the refusal names `--tools`.
+- **An agent that never started costs no mail.** If the command cannot be run, or the start is interrupted, the
+  registration is taken back and the queue stays.
+- **If the holder is ended**, by a plain `kill` or any other way, the bell stops. The registration and the mail
+  stay while the agent runs. End the agent and start it again.
+- **If both are killed**, the sweep clears the registration and keeps the queue. So does the next `loc attend`,
+  without waiting for the sweep.
+- It does not run on Windows.
 
 ---
 

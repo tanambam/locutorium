@@ -63,7 +63,12 @@ func Alive(pid int, started string) bool {
 	if !loc.PidAlive(pid) {
 		return false
 	}
-	return StartedAt(pid) == started
+	// UNREADABLE IS NOT GONE. The process exists: the kernel just said so. The
+	// start time comes from running ps, and ps can fail for reasons that say
+	// nothing about the process, such as a machine too busy to start one. A
+	// sweep that read that as a death removed the row of a working agent.
+	now := StartedAt(pid)
+	return now == "" || now == started
 }
 
 // Alive asks the same question about a registration. A registration whose

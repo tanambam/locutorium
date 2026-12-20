@@ -254,10 +254,13 @@ func home(t *testing.T, config string) string {
 // saves, with the pid it was handed and that pid's start time, handed back as
 // the real verb hands it back.
 func register(args []string) (*model.Registration, error) {
-	pid := 0
+	pid, holder := 0, ""
 	for i := 1; i+1 < len(args); i++ {
-		if args[i] == "--pid" {
+		switch args[i] {
+		case "--pid":
 			pid, _ = strconv.Atoi(args[i+1])
+		case "--holder":
+			holder = args[i+1]
 		}
 	}
 	reg := &model.Registration{
@@ -265,6 +268,7 @@ func register(args []string) (*model.Registration, error) {
 		Agent:      model.Agent{Type: "tmux", Version: clientVer},
 		Process:    model.Process{PID: pid, Started: model.StartedAt(pid)},
 		Registered: model.Now(),
+		Holder:     holder,
 	}
 	if err := model.Save(reg); err != nil {
 		return nil, err

@@ -794,3 +794,20 @@ func TestARegistrationIsTheJoinPayloadShape(t *testing.T) {
 		t.Error("an agent with no display name carries an empty one")
 	}
 }
+
+// UNREADABLE IS NOT GONE. With no ps to run, a process that exists stays
+// alive, and one that does not stays dead.
+func TestAlive_AFailedPsIsNotADeath(t *testing.T) {
+	self := os.Getpid()
+	started := StartedAt(self)
+	t.Setenv("PATH", "/nonexistent")
+	if StartedAt(self) != "" {
+		t.Fatal("ps still ran; the case proves nothing")
+	}
+	if !Alive(self, started) {
+		t.Error("a running process read as dead because ps could not run")
+	}
+	if Alive(self, "") {
+		t.Error("a row with no start time is never alive")
+	}
+}

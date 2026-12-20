@@ -63,7 +63,9 @@ the deployment
   stop [--force]            stop the daemon, and the broker it runs
 
 other
-  mcp                       serve this seat to an agent runtime over stdio
+  mcp [--tools]             serve this seat to an agent runtime over stdio;
+                            with --tools, the seat is held by 'attend'
+  attend -- <command>       start an agent and hold its seat while it runs
   version                   which loc this is
 `
 
@@ -247,6 +249,9 @@ func dispatch(args []string, w, errw io.Writer) error {
 
 	case "mcp":
 		return mcpVerb(rest)
+
+	case "attend":
+		return attendVerb(rest)
 
 	default:
 		return errUsage
