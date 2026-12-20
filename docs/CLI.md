@@ -1033,7 +1033,7 @@ the bell; something else must then run `subscribe` and `unsubscribe` around the 
 | `wake_retry_seconds` | `60` | the fixed gap between one try of a seat's bell and the next (`loc mcp`) |
 | `wake_tries` | `3` | how many times a bell tries while mail is unread, before it gives up (`loc mcp`) |
 | `wake_held_recheck_seconds` | `300` | the gap before a bell asks again after the seat's receiver answered that it holds the bell (`loc mcp`) |
-| `courier_model` | `haiku` | the model the `claude` listener's courier runs on, passed as `--model` on every call; chosen on cost, never inherited from the account (`loc mcp`) |
+| `courier_model` | `haiku` | the model the `claude` listener's courier runs on, passed as `--model` on every call; chosen on cost, never inherited from the account. `haiku` is the `claude` command's own alias, so it names a newer model when that command moves it; write a full model id to fix one (`loc mcp`) |
 
 **`idle_window` is the old name of `idle_timeout`.** `loc` never rewrites a config file that exists,
 so a deployment that set the old key keeps a line that does nothing. The new key takes its own value,

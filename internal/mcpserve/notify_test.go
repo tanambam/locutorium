@@ -262,6 +262,7 @@ func TestNotify_ClaudeSpawnsTheCourierWithItsPromptAndItsTwoGuards(t *testing.T)
 		"-p\n",
 		"tmux pane id is '%42'",
 		"[LOC] 🔔 1 new → read — run /read-loc now.",
+		"--strict-mcp-config\n",
 		"--allowedTools\nListAgents,SendMessage\n",
 		"--output-format\nstream-json\n--verbose\n",
 		"LOC_COURIER=1\n",
@@ -270,6 +271,10 @@ func TestNotify_ClaudeSpawnsTheCourierWithItsPromptAndItsTwoGuards(t *testing.T)
 		if !strings.Contains(got, want) {
 			t.Errorf("the courier's call is missing %q; it was:\n%s", want, got)
 		}
+	}
+	// --strict-mcp-config means "none" only while nothing names a server.
+	if strings.Contains(got, "--mcp-config\n") {
+		t.Errorf("the courier's call names MCP servers; it needs none:\n%s", got)
 	}
 	if want := "nudge workshop.scribe rang '🔔 1 new → read'"; r.joined() != want {
 		t.Errorf("delivery log said %q; want %q", r.joined(), want)
@@ -394,6 +399,11 @@ func TestNotify_ClaudeFailureKeepsWhatTheCourierSaid(t *testing.T) {
 			"nudge workshop.scribe BELL FAILED: courier exit 1"},
 		{"a line that is not the stream's JSON", "Error: not signed in\n",
 			"nudge workshop.scribe BELL FAILED: courier exit 1: Error: not signed in"},
+		// The listing names every session on the machine. It is never quoted.
+		{"an event with no result text", courierStream([]string{courierInit, courierListing}),
+			"nudge workshop.scribe BELL FAILED: courier exit 1: its output ended in a 'user' event with no result text"},
+		{"an event cut short", courierListing[:len(courierListing)-40],
+			"nudge workshop.scribe BELL FAILED: courier exit 1: its output ended in an unreadable event"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fakeClaudeSays(t, 1, c.stream)

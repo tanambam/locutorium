@@ -322,7 +322,7 @@ func (n *courierNotifier) Ring(endpoint, address, bell, courier string) error {
 	// generates one, which puts noise in the one field a reader checks for
 	// "who is this from" (#124). The bell text is untouched: the name is on
 	// the session, not in the line.
-	args := make([]string, 0, 6)
+	args := make([]string, 0, 12)
 	if courier != "" {
 		args = append(args, "-n", courier)
 	}
@@ -337,8 +337,15 @@ func (n *courierNotifier) Ring(endpoint, address, bell, courier string) error {
 	// defaults to, so a change to the account changes what every bell costs,
 	// and an account whose default model is unavailable rings no bell at all.
 	// The model is the courier_model key, never the environment.
+	//
+	// THE COURIER STARTS NO MCP SERVERS (docs/DECISIONS.md entry 20). It runs in
+	// the seat's own folder, so without --strict-mcp-config it started every
+	// server the seat and the account configure, this one among them, to make
+	// two calls that are built into the runtime. With the flag and no
+	// --mcp-config there are none.
 	args = append(args, "-p", fmt.Sprintf(courierPrompt, address, bell),
 		"--model", courierModel(),
+		"--strict-mcp-config",
 		"--allowedTools", "ListAgents,SendMessage",
 		"--output-format", "stream-json", "--verbose")
 	var stdout, stderr bytes.Buffer
@@ -380,7 +387,8 @@ const saidMax = 200
 
 // courierSaid is the courier's last words when it failed: the last line it
 // wrote on stderr, else the result text of its stream, else its last line of
-// output. An exit code alone says that the courier failed and never why; on
+// output when that is plain text. An event of the stream is described and never
+// quoted. An exit code alone says that the courier failed and never why; on
 // 2026-11-15 a whole account's bells failed for six hours as "courier exit 1"
 // while the courier was printing the reason each time.
 func courierSaid(stdout, stderr []byte) string {
@@ -389,12 +397,30 @@ func courierSaid(stdout, stderr []byte) string {
 	}
 	l := lastLine(stdout)
 	var r struct {
+		Type   string `json:"type"`
 		Result string `json:"result"`
 	}
-	if json.Unmarshal([]byte(l), &r) == nil && strings.TrimSpace(r.Result) != "" {
-		return clip(lastLine([]byte(r.Result)))
+	if json.Unmarshal([]byte(l), &r) == nil {
+		if strings.TrimSpace(r.Result) != "" {
+			return clip(lastLine([]byte(r.Result)))
+		}
+		return rawEvent(r.Type)
+	}
+	// A stream cut short leaves half an object, which does not parse.
+	if strings.HasPrefix(l, "{") {
+		return rawEvent("")
 	}
 	return clip(l)
+}
+
+// rawEvent describes a stream event instead of quoting it. A raw event can be
+// a ListAgents result, which names every session on the machine, and the
+// failure record is no place for them.
+func rawEvent(kind string) string {
+	if kind == "" {
+		return "its output ended in an unreadable event"
+	}
+	return "its output ended in a '" + short(kind) + "' event with no result text"
 }
 
 // withSaid adds what the courier said to a failure reason, when it said
