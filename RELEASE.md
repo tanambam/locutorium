@@ -58,6 +58,15 @@ GitHub approval.
 and `install.sh`. It does not block a merge on its own. It marks the files where a change alters
 how the project is built or released.
 
+## Third-party notices
+
+A release is source only: no compiled `loc` is attached to it. Anything that ships a compiled `loc`
+(a release asset, a Homebrew bottle, an installer) must carry `LICENSE` and `THIRD-PARTY-NOTICES.md`
+beside it. The CI artifact already does.
+
+`make notices` writes the file from the modules linked into `loc`. The Go tests fail when it is out of
+date, so a pull request that adds a module, or changes a licence, commits the new file too.
+
 ## Workflow actions
 
 Every action in `.github/workflows/` is pinned to a full commit SHA, with its version in a comment

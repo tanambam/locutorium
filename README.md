@@ -199,3 +199,6 @@ and exposure is added deliberately, never removed belatedly.
 ## Licence
 
 Apache License 2.0. The full text is in [`LICENSE`](LICENSE).
+
+A built `loc` contains code from other projects. Their licences are in
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
