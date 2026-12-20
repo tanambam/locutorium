@@ -34,12 +34,20 @@ func TestCommittedFileIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const row = "| github.com/google/go-tpm | Apache 2.0 | [3](#text-3) |\n"
-	if !strings.Contains(string(text), row) {
-		t.Fatalf("no row for go-tpm, which is linked on Windows only")
+	// go-tpm is linked on Windows only, and memmove's licence is inside the
+	// standard library's source.
+	for _, owner := range []string{"github.com/google/go-tpm", stdlib + " (src/runtime/memmove_amd64.s)"} {
+		if !strings.Contains(string(text), "\n| "+owner+" |") {
+			t.Errorf("no row for %s", owner)
+		}
 	}
+	before, rest, ok := strings.Cut(string(text), "| github.com/google/go-tpm |")
+	if !ok {
+		t.Fatal("cannot take out the row for go-tpm")
+	}
+	_, after, _ := strings.Cut(rest, "\n")
 	short := filepath.Join(t.TempDir(), outFile)
-	write(t, short, strings.Replace(string(text), row, "", 1))
+	write(t, short, before+after)
 	err = run(true, short, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "out of date") {
 		t.Fatalf("a missing module passed the check: %v", err)
@@ -111,7 +119,7 @@ func TestAModuleWithNoLicenceIsRefused(t *testing.T) {
 func TestALicenceInsideASourceFileIsFound(t *testing.T) {
 	root := t.TempDir()
 	lines := "// " + strings.ReplaceAll(strings.TrimSpace(mit), "\n", "\n// ")
-	write(t, filepath.Join(root, "a", "line.go"), lines+"\n\npackage a\n\n// after the code\n")
+	write(t, filepath.Join(root, "a", "line.go"), "//go:build linux\n\n"+lines+"\n\npackage a\n\n// after the code\n")
 	write(t, filepath.Join(root, "a", "block.go"), "/*\n * "+strings.ReplaceAll(strings.TrimSpace(bsd), "\n", "\n * ")+"\n */\npackage a\n")
 	write(t, filepath.Join(root, "a", "plain.go"), "// Copyright Carol. See LICENSE.\npackage a\n")
 	found := map[string]notice{}

@@ -101,8 +101,11 @@ func collect() ([]notice, error) {
 				return nil, err
 			}
 			for _, p := range pkgs {
-				if err := licencesOf(p, files); err != nil {
-					return nil, err
+				// goLicence reads the standard library's licence file.
+				if p.module != stdlib {
+					if err := licencesOf(p, files); err != nil {
+						return nil, err
+					}
 				}
 				if err := licencesInSource(p, inSource); err != nil {
 					return nil, err
@@ -128,15 +131,19 @@ func collect() ([]notice, error) {
 	return append(found, notice{stdlib, text}), nil
 }
 
-// pkg is one linked package that comes from another module.
+// pkg is one linked package that comes from another module or from the
+// standard library, whose root is GOROOT.
 type pkg struct {
 	module, root, dir string
 	sources           []string
 }
 
 func linked(goos, arch string) ([]pkg, error) {
-	const format = `{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}` +
-		`{{range $.GoFiles}}{{"\t"}}{{.}}{{end}}{{range $.SFiles}}{{"\t"}}{{.}}{{end}}{{end}}{{end}}`
+	const (
+		sources = `{{"\t"}}{{$.Dir}}{{range $.GoFiles}}{{"\t"}}{{.}}{{end}}{{range $.SFiles}}{{"\t"}}{{.}}{{end}}`
+		format  = `{{if .Standard}}` + stdlib + `{{"\t"}}{{.Root}}` + sources +
+			`{{else}}{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Dir}}` + sources + `{{end}}{{end}}{{end}}`
+	)
 	cmd := exec.Command("go", "list", "-deps", "-f", format, target)
 	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+arch, "CGO_ENABLED=0")
 	cmd.Stderr = os.Stderr
@@ -145,6 +152,7 @@ func linked(goos, arch string) ([]pkg, error) {
 		return nil, fmt.Errorf("go list for %s/%s: %w", goos, arch, err)
 	}
 	var pkgs []pkg
+	modules := 0
 	for _, line := range strings.Split(string(out), "\n") {
 		if line = strings.TrimSpace(line); line == "" {
 			continue
@@ -154,8 +162,11 @@ func linked(goos, arch string) ([]pkg, error) {
 			return nil, fmt.Errorf("go list for %s/%s: cannot read %q", goos, arch, line)
 		}
 		pkgs = append(pkgs, pkg{f[0], f[1], f[2], f[3:]})
+		if f[0] != stdlib {
+			modules++
+		}
 	}
-	if len(pkgs) == 0 {
+	if modules == 0 {
 		return nil, fmt.Errorf("go list for %s/%s named no other module", goos, arch)
 	}
 	return pkgs, nil
@@ -237,6 +248,7 @@ func topComment(src string) string {
 			body, _, end := strings.Cut(line[2:], "*/")
 			block = !end
 			out = append(out, strings.TrimSpace(body))
+		case strings.HasPrefix(line, "//go:"): // an instruction to the compiler
 		case strings.HasPrefix(line, "//"):
 			out = append(out, strings.TrimPrefix(line[2:], " "))
 		case line == "":

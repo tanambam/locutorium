@@ -8,22 +8,23 @@ notices go with every copy of the program. Some are linked on one platform only.
 | Project | Licence | Text |
 |---|---|---|
 | The Go standard library and runtime | BSD | [1](#text-1) |
-| github.com/antithesishq/antithesis-sdk-go | MIT | [2](#text-2) |
-| github.com/google/go-tpm | Apache 2.0 | [3](#text-3) |
-| github.com/google/jsonschema-go | MIT | [4](#text-4) |
-| github.com/klauspost/compress | Apache 2.0, MIT, BSD | [5](#text-5) |
-| github.com/klauspost/compress (s2) | BSD | [6](#text-6) |
-| github.com/minio/highwayhash | Apache 2.0 | [3](#text-3) |
-| github.com/modelcontextprotocol/go-sdk | Apache 2.0, MIT | [7](#text-7) |
-| github.com/nats-io/jwt/v2 | Apache 2.0 | [3](#text-3) |
-| github.com/nats-io/nats-server/v2 | Apache 2.0 | [3](#text-3) |
-| github.com/nats-io/nats-server/v2 (server/cron.go) | MIT | [8](#text-8) |
-| github.com/nats-io/nats.go | Apache 2.0 | [3](#text-3) |
-| github.com/nats-io/nkeys | Apache 2.0 | [3](#text-3) |
-| github.com/nats-io/nuid | Apache 2.0 | [3](#text-3) |
-| github.com/segmentio/asm | MIT | [9](#text-9) |
-| github.com/segmentio/encoding | MIT | [10](#text-10) |
-| github.com/yosida95/uritemplate/v3 | BSD | [11](#text-11) |
+| The Go standard library and runtime (src/runtime/memmove_amd64.s) | MIT | [2](#text-2) |
+| github.com/antithesishq/antithesis-sdk-go | MIT | [3](#text-3) |
+| github.com/google/go-tpm | Apache 2.0 | [4](#text-4) |
+| github.com/google/jsonschema-go | MIT | [5](#text-5) |
+| github.com/klauspost/compress | Apache 2.0, MIT, BSD | [6](#text-6) |
+| github.com/klauspost/compress (s2) | BSD | [7](#text-7) |
+| github.com/minio/highwayhash | Apache 2.0 | [4](#text-4) |
+| github.com/modelcontextprotocol/go-sdk | Apache 2.0, MIT | [8](#text-8) |
+| github.com/nats-io/jwt/v2 | Apache 2.0 | [4](#text-4) |
+| github.com/nats-io/nats-server/v2 | Apache 2.0 | [4](#text-4) |
+| github.com/nats-io/nats-server/v2 (server/cron.go) | MIT | [9](#text-9) |
+| github.com/nats-io/nats.go | Apache 2.0 | [4](#text-4) |
+| github.com/nats-io/nkeys | Apache 2.0 | [4](#text-4) |
+| github.com/nats-io/nuid | Apache 2.0 | [4](#text-4) |
+| github.com/segmentio/asm | MIT | [10](#text-10) |
+| github.com/segmentio/encoding | MIT | [11](#text-11) |
+| github.com/yosida95/uritemplate/v3 | BSD | [12](#text-12) |
 | golang.org/x/crypto | BSD | [1](#text-1) |
 | golang.org/x/oauth2 | BSD | [1](#text-1) |
 | golang.org/x/sync | BSD | [1](#text-1) |
@@ -66,6 +67,37 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Text 2
 
+For: The Go standard library and runtime (src/runtime/memmove_amd64.s).
+
+````text
+Derived from Inferno's libkern/memmove-386.s (adapted for amd64)
+https://bitbucket.org/inferno-os/inferno-os/src/master/libkern/memmove-386.s
+
+        Copyright © 1994-1999 Lucent Technologies Inc. All rights reserved.
+        Revisions Copyright © 2000-2007 Vita Nuova Holdings Limited (www.vitanuova.com).  All rights reserved.
+        Portions Copyright 2009 The Go Authors. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+````
+
+## Text 3
+
 For: github.com/antithesishq/antithesis-sdk-go.
 
 ````text
@@ -92,7 +124,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-## Text 3
+## Text 4
 
 For: github.com/google/go-tpm, github.com/minio/highwayhash, github.com/nats-io/jwt/v2, github.com/nats-io/nats-server/v2, github.com/nats-io/nats.go, github.com/nats-io/nkeys, github.com/nats-io/nuid.
 
@@ -300,7 +332,7 @@ For: github.com/google/go-tpm, github.com/minio/highwayhash, github.com/nats-io/
    limitations under the License.
 ````
 
-## Text 4
+## Text 5
 
 For: github.com/google/jsonschema-go.
 
@@ -328,7 +360,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-## Text 5
+## Text 6
 
 For: github.com/klauspost/compress.
 
@@ -639,7 +671,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-## Text 6
+## Text 7
 
 For: github.com/klauspost/compress (s2).
 
@@ -674,7 +706,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-## Text 7
+## Text 8
 
 For: github.com/modelcontextprotocol/go-sdk.
 
@@ -897,7 +929,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 ````
 
-## Text 8
+## Text 9
 
 For: github.com/nats-io/nats-server/v2 (server/cron.go).
 
@@ -939,7 +971,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-## Text 9
+## Text 10
 
 For: github.com/segmentio/asm.
 
@@ -967,7 +999,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-## Text 10
+## Text 11
 
 For: github.com/segmentio/encoding.
 
@@ -995,7 +1027,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-## Text 11
+## Text 12
 
 For: github.com/yosida95/uritemplate/v3.
 
