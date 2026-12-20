@@ -1083,6 +1083,7 @@ loc bells
 Prints one line for each of this seat's bells, until the seat is given up. It is for a runtime that wakes
 its agent when a background command prints a line. Nothing is typed, so text in the agent's input box stays
 as it is. The seat must be held with `LOC_LISTENER_TYPE=bells`, by `loc attend` or by `loc mcp`.
+The command itself needs `LOC_IDENTITY` only.
 
 For Grok Build, start the agent this way:
 

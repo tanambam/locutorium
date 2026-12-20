@@ -66,8 +66,8 @@ other
   mcp [--tools]             serve this seat to an agent runtime over stdio;
                             with --tools, the seat is held by 'attend'
   attend -- <command>       start an agent and hold its seat while it runs
-  bells                     print a line for each bell; the agent runs this in
-                            the background, with LOC_LISTENER_TYPE=bells
+  bells                     print a line for each bell of a seat that is held with
+                            LOC_LISTENER_TYPE=bells; run it in the background
   version                   which loc this is
 `
 
