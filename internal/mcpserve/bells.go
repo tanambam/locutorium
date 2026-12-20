@@ -246,11 +246,13 @@ func hangUp(c net.Conn, why string) {
 
 // Bells connects to the seat's holder and writes each bell to w, one line
 // each, until the holder hangs up. It returns why it ended, always as an
-// error: an agent that is still running has to start it again.
+// error. An agent that is still running starts it again, unless the reason says
+// not to: each start costs the agent a turn, and with no holder it would go on
+// for ever.
 func Bells(endpoint string, w io.Writer) error {
 	c, err := dialBells(endpoint, bellsConnectWait)
 	if err != nil {
-		return fmt.Errorf("no bells for '%s': nothing holds this seat with LOC_LISTENER_TYPE=%s (%v)", endpoint, ListenerBells, err)
+		return fmt.Errorf("no bells for '%s': nothing holds this seat with LOC_LISTENER_TYPE=%s; do not start this again until the seat is held (%v)", endpoint, ListenerBells, err)
 	}
 	defer c.Close()
 	if err := send(c, bellsListen); err != nil {

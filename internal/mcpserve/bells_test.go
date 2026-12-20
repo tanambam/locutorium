@@ -205,10 +205,9 @@ func TestBells_APathTooLongIsRefusedBeforeTheSeatIsHeld(t *testing.T) {
 	pid, _ := anAgent(t)
 	f := &fake{}
 	d, _ := holdDeps(f, pid)
-	err := Hold(d, func() { t.Error("ready was said") }, yes)
-	if err == nil || !strings.Contains(err.Error(), "shorter LOC_HOME") {
-		t.Errorf("got %v", err)
-	}
+	done := make(chan error, 1)
+	go func() { done <- Hold(d, func() { t.Error("ready was said") }, yes) }()
+	endsWith(t, done, "shorter LOC_HOME")
 	if len(f.subscribed) != 0 {
 		t.Error("the seat was registered")
 	}
@@ -221,7 +220,7 @@ func TestBells_MailThatWaitedRingsWhenSomebodyListens(t *testing.T) {
 	pid, _ := anAgent(t)
 	f := &fake{unread: 2}
 	d, sig := holdDeps(f, pid)
-	d.Notify = nil // the real one, from LOC_LISTENER_TYPE
+	d.Notify = nil                                      // the real one, from LOC_LISTENER_TYPE
 	d.Now = func() time.Time { return bellRecordClock } // the day results reads
 	done := holding(t, d, yes)
 	soon(t, "the first try is refused", func() bool { r := results(t, dir); return len(r) == 1 && r[0] == "1/3 refused" })
@@ -262,6 +261,46 @@ func TestBells_AListenerDoesNotEndACut(t *testing.T) {
 	b.heard()
 	if got := len(f.bells()); got != 1 {
 		t.Errorf("%d bells; want still 1", got)
+	}
+}
+
+// The same through the wiring: what startBell gives the socket to call.
+//
+// PLANT: hand n.open b.backlog, and the cut is gone.
+func TestBells_TheSocketCallsHeardAndNotBacklog(t *testing.T) {
+	shortHome(t)
+	f := &fake{}
+	d := f.deps()
+	d.Stderr = io.Discard
+	s := &server{d: d.withDefaults()}
+	s.d.Notify = &bellsNotifier{log: func(string) {}}
+	stopBell := s.startBell()
+	t.Cleanup(stopBell)
+	f.mu.Lock()
+	f.unread = 1
+	f.mu.Unlock()
+	s.b.disconnected()
+	h, _ := listen(t)
+	soon(t, "the waiting mail rings", func() bool { return strings.Contains(h.String(), "🔔 1 new") })
+	s.b.mu.Lock()
+	defer s.b.mu.Unlock()
+	if !s.b.cut || s.b.back {
+		t.Errorf("cut %v, back %v after a listener came; want true, false", s.b.cut, s.b.back)
+	}
+}
+
+// With no holder the reason tells the agent to stop trying.
+func TestBells_WithNoHolderItSaysNotToStartAgain(t *testing.T) {
+	shortHome(t)
+	done := make(chan error, 1)
+	go func() { done <- Bells(seat, io.Discard) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "do not start this again until the seat is held") {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(bellsConnectWait + 5*time.Second):
+		t.Fatal("loc bells hangs with no holder")
 	}
 }
 
