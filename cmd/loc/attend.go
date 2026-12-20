@@ -75,6 +75,10 @@ func attendVerb(args []string) error {
 	}
 }
 
+// attendSelf names the program that attend starts again. It is a seam for the
+// reason selfCommand is one: in a test binary, os.Executable is the tests.
+var attendSelf = os.Executable
+
 func attend(command []string) error {
 	// FOUND BEFORE ANYTHING IS HELD, so a mistyped command costs no seat.
 	path, err := osexec.LookPath(command[0])
@@ -84,7 +88,7 @@ func attend(command []string) error {
 	if err := canStartAgent(); err != nil {
 		return err
 	}
-	self, err := os.Executable()
+	self, err := attendSelf()
 	if err != nil {
 		return err
 	}
@@ -146,7 +150,7 @@ func awaitHolder(r *os.File, wait time.Duration) error {
 
 // spawnHolder is the step in between: it starts the holder and exits.
 func spawnHolder(pid string) error {
-	self, err := os.Executable()
+	self, err := attendSelf()
 	if err != nil {
 		return err
 	}

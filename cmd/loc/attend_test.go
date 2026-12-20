@@ -575,3 +575,142 @@ exit 1
 	}
 	t.Error("the agent's process was not running at the first ring")
 }
+
+// ── the same verbs, called in this process ──────────────────────────────────
+
+// attendAs makes `attend` start the built binary. In a test binary the real
+// answer is the tests themselves.
+func attendAs(t *testing.T, path string) {
+	t.Helper()
+	prev := attendSelf
+	attendSelf = func() (string, error) { return path, nil }
+	t.Cleanup(func() { attendSelf = prev })
+}
+
+func TestAttend_ACommandTheKernelWillNotRun(t *testing.T) {
+	bin := buildLoc(t)
+	p := newPresence(t)
+	p.as(t, e1)
+	bad := filepath.Join(t.TempDir(), "agent")
+	loctest.Write(t, bad, "\x00\x01 not a program")
+	if err := os.Chmod(bad, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	attendAs(t, bin)
+	code, _, errOut := exec("attend", "--", bad)
+	if code != 1 || !strings.Contains(errOut, "cannot start the agent: "+bad) {
+		t.Errorf("exit %d, and it said %q", code, errOut)
+	}
+	if !seatGone(t) {
+		t.Error("the row stayed for an agent that never ran")
+	}
+
+	attendAs(t, filepath.Join(t.TempDir(), "no-such-loc"))
+	code, _, errOut = exec("attend", "--", "/bin/sleep", "1")
+	if code != 1 || !strings.Contains(errOut, "cannot start the process that holds the seat") {
+		t.Errorf("with no holder to start: exit %d, and it said %q", code, errOut)
+	}
+}
+
+func TestAttend_Usage(t *testing.T) {
+	newPresence(t)
+	for _, args := range [][]string{{"attend"}, {"attend", "--"}, {"attend", "sleep"},
+		{"attend", holdFlag, pidFlag, "x"}, {"attend", holdFlag, pidFlag, "0"}} {
+		if code, out, _ := exec(args...); code != 1 || !strings.HasPrefix(out, "usage: loc") {
+			t.Errorf("%v: exit %d, and it said %q", args, code, out)
+		}
+	}
+}
+
+// The holder in this process: the seat is held, the agent ends, the seat goes.
+// And a holder with no identity says why, down the pipe.
+func TestAttend_TheHolderAnswersDownThePipe(t *testing.T) {
+	p := newPresence(t)
+	p.as(t, e1)
+	stampVersion(t, "1.4.2")
+	agent := osexec.Command("/bin/sleep", "60")
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer endAgent(agent)
+
+	start := func() (chan error, *os.File, *os.File) {
+		readyR, readyW, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		startR, startW, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- hold(agent.Process.Pid, readyW, startR) }()
+		return done, readyR, startW
+	}
+	ends := func(done chan error) error {
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("the holder did not end")
+			return nil
+		}
+	}
+
+	done, readyR, startW := start()
+	if err := awaitHolder(readyR, attendWait); err != nil {
+		t.Fatal(err)
+	}
+	if r := registration(t, e1); r == nil || r.Process.PID != agent.Process.Pid {
+		t.Errorf("the row is %+v", r)
+	}
+	if _, err := startW.WriteString(starting); err != nil {
+		t.Fatal(err)
+	}
+	_ = startW.Close()
+
+	// A second holder is refused while the first one's agent runs.
+	second, readyR2, _ := start()
+	if err := awaitHolder(readyR2, attendWait); err == nil || !strings.Contains(err.Error(), "end that agent first") {
+		t.Errorf("a second holder answered %v", err)
+	}
+	if ends(second) == nil {
+		t.Error("the refused holder ended as if it had held the seat")
+	}
+
+	endAgent(agent)
+	if err := ends(done); err != nil {
+		t.Errorf("the holder ended with %v", err)
+	}
+	if registration(t, e1) != nil {
+		t.Error("the agent ended and the seat stayed")
+	}
+
+	p.as(t, "bare")
+	third, readyR3, _ := start()
+	if err := awaitHolder(readyR3, attendWait); err == nil || !strings.Contains(err.Error(), "bare") {
+		t.Errorf("a holder with a bare identity answered %v", err)
+	}
+	_ = ends(third)
+}
+
+func TestMCPTools_InThisProcess(t *testing.T) {
+	p := newPresence(t)
+	p.as(t, e1)
+	stampVersion(t, "1.4.2")
+	in, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close() // the runtime lets go at once
+	prev := os.Stdin
+	os.Stdin = in
+	t.Cleanup(func() { os.Stdin = prev; _ = in.Close() })
+	if code, _, errOut := exec("mcp", toolsFlag); code != 0 {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+	if registration(t, e1) != nil {
+		t.Error("a tools-only server registered the seat")
+	}
+}
