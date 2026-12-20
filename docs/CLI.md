@@ -13,6 +13,7 @@ Errors print `loc: <message>` on stderr and exit **1**. Everything else exits **
 | `loc publish <topic> <body>` | one message into a topic |
 | `loc read [--peek]` | take your messages |
 | `loc mcp` | serve this seat to an agent runtime over stdio |
+| `loc bells` | print a line for each bell; the agent runs it in the background |
 | `loc subscribe <endpoint> ...` | register an agent instance and create its queue |
 | `loc unsubscribe <endpoint> [--force]` | free the endpoint and destroy its queue |
 | `loc sweep` | reconcile every row, queue and process |
@@ -547,6 +548,9 @@ workshop.scribe
   activity:   unknown (no registration)
 ```
 
+A seat of the `bells` type has a fifth line, `bells:`. It says whether anybody runs `loc bells` for it: `yes`,
+`no`, or `unknown` when the process that holds the seat did not answer.
+
 **`attending` asks the broker whether this endpoint holds a queue, and reads it beside the row.**
 Those are the two questions the send path asks, so a `no` here means a send to this endpoint is
 refused now. A seat whose queue is
@@ -734,8 +738,8 @@ Context Protocol. It does not return: it holds the seat for the life of the runt
 **Two environment variables are required, with no default:** `LOC_LISTENER_TYPE` — how this seat is
 reached — and `LOC_LISTENER_ADDRESS` — where to reach it. `loc mcp` never guesses at either.
 
-The type is a closed set of four, because it chooses the notifier that rings the seat. `subscribe`
-refuses any other value and names these five.
+The type is a closed set, because it chooses the notifier that rings the seat. `subscribe` refuses
+any other value and names these six.
 
 | type | what it does | what the address is |
 |---|---|---|
@@ -743,6 +747,7 @@ refuses any other value and names these five.
 | `herdr` | types the bell into an agent that herdr runs and submits it | `<herdr session>/<agent name>`, such as `work/scribe` |
 | `claude` | runs a one-shot `claude -p` courier that delivers the bell with `SendMessage` | a tmux pane id the courier matches a session by |
 | `webhook` | sends the bell as one HTTP `POST` | a loopback `http` URL, such as `http://127.0.0.1:8644/hooks/bell` |
+| `bells` | hands the bell to `loc bells`, which the agent runs in the background; it types nothing | unused, and still required; write the seat's own name |
 | `none` | rings nothing; the seat finds its mail on the next `read` | unused, and still required |
 
 **Finding the address.** Run this inside the pane:
@@ -799,9 +804,10 @@ an agent's input box: typing into a pane that has dropped to a shell executes th
 written to the delivery log and the message waits in the queue.
 
 The `herdr` notifier asks herdr for the agent's state first. It refuses, and asks again later, while
-the agent is working or at a permission or question dialog, and while the input box holds text the
-person typed. It reads the input box only for agent kinds it has a reader for (Claude Code today);
-any other kind is refused rather than typed into blind. `subscribe` refuses an address that is not
+the agent is working or at a permission or question dialog. It does not read the input box. **If the
+box holds text that was not sent, the bell joins it and both are submitted; if a person is typing,
+the bell can land in the middle of the sentence.** Where the runtime can wake its agent from a
+background command, the `bells` type avoids this. `subscribe` refuses an address that is not
 `<session>/<agent name>`. When it rings, its delivery log line names the state herdr reported, for
 example `nudge house.bob rang '…' (herdr state: idle)`.
 
@@ -1065,6 +1071,44 @@ env = { LOC_IDENTITY = "house.bob" }
 - **If both are killed**, the sweep clears the registration and keeps the queue. So does the next `loc attend`,
   without waiting for the sweep.
 - It does not run on Windows.
+
+---
+
+## bells
+
+```
+loc bells
+```
+
+Prints one line for each of this seat's bells, until the seat is given up. It is for a runtime that wakes
+its agent when a background command prints a line. Nothing is typed, so text in the agent's input box stays
+as it is. The seat must be held with `LOC_LISTENER_TYPE=bells`, by `loc attend` or by `loc mcp`.
+
+For Grok Build, start the agent this way:
+
+```
+LOC_IDENTITY=house.bob LOC_LISTENER_TYPE=bells LOC_LISTENER_ADDRESS=house.bob loc attend -- grok
+```
+
+Then the agent itself starts the command, with its shell tool. Tell it to in the first prompt of every
+start, because no hook of Grok's can:
+
+```
+Run `loc bells` with your shell tool: block_until_ms 0, notify_on_output with pattern "^🔔 .*",
+reason "bus bell", debounce_ms 5000. Each time it wakes you, read the bus. If it ends, start it again
+unless it says not to.
+```
+
+- **The command connects to the process that holds the seat**, through a socket in `$LOC_HOME/run/`. It
+  opens no connection to the broker.
+- **Mail that waited rings at once** when the command starts.
+- **When nobody runs it, no message wakes the agent.** Each try is recorded as `refused`. `loc status <endpoint>`
+  shows `bells: no`, and the `read` tool says so at the top of its answer. There is no other bell in its place.
+- **`rang` in the record means that `loc bells` was given the line.** It does not mean that the agent began a
+  turn. With a wrong pattern the record says `rang` and the agent stays asleep.
+- **It ends with a reason and exit code 1**, when the seat is given up, when its holder is gone, or when a
+  newer `loc bells` takes over. The newest one wins.
+- A socket path holds 103 bytes. With a longer `LOC_HOME` the seat is not held, and the reason says so.
 
 ---
 

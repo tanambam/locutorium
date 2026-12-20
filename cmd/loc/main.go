@@ -66,6 +66,8 @@ other
   mcp [--tools]             serve this seat to an agent runtime over stdio;
                             with --tools, the seat is held by 'attend'
   attend -- <command>       start an agent and hold its seat while it runs
+  bells                     print a line for each bell; the agent runs this in
+                            the background, with LOC_LISTENER_TYPE=bells
   version                   which loc this is
 `
 
@@ -252,6 +254,12 @@ func dispatch(args []string, w, errw io.Writer) error {
 
 	case "attend":
 		return attendVerb(rest)
+
+	case "bells":
+		if len(rest) > 0 {
+			return errUsage
+		}
+		return bellsVerb(w)
 
 	default:
 		return errUsage

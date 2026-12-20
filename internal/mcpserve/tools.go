@@ -115,10 +115,13 @@ func (s *server) read(peek bool) (*mcp.CallToolResult, any, error) {
 
 	var b bytes.Buffer
 	c := &queueCount{w: &b}
-	notHeld := s.notHeld()
+	notice := s.notHeld()
+	if notice == "" {
+		notice = s.notHeard()
+	}
 	if err := s.d.Read(c, peek); err != nil {
-		if notHeld != "" {
-			return nil, nil, fmt.Errorf("loc: %w (%s)", err, notHeld)
+		if notice != "" {
+			return nil, nil, fmt.Errorf("loc: %w (%s)", err, notice)
 		}
 		return nil, nil, fmt.Errorf("loc: %w", err)
 	}
@@ -129,8 +132,8 @@ func (s *server) read(peek bool) (*mcp.CallToolResult, any, error) {
 	s.log(fmt.Sprintf("read %s handed=%d", s.d.Endpoint, c.n))
 
 	head := ReadReminder + "\n\n"
-	if notHeld != "" {
-		head += "loc: " + notHeld + "\n\n"
+	if notice != "" {
+		head += "loc: " + notice + "\n\n"
 	}
 	return text(head + b.String()), nil, nil
 }

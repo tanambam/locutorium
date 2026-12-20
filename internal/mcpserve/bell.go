@@ -194,9 +194,23 @@ func (s *server) startBell() func() {
 	}
 	s.b = b
 
+	// The socket opens before the first ring and closes after the last.
+	// Without it the seat still holds its mail, as it does when the medium
+	// cannot be watched, and every try says why it did not ring.
+	closeBells := func() {}
+	if n, ok := s.d.Notify.(*bellsNotifier); ok {
+		if err := n.open(s.d.Endpoint, b.heard); err != nil {
+			s.warn(fmt.Sprintf("bells %s: cannot open the socket: %v", s.d.Endpoint, err))
+		}
+		closeBells = n.close
+	}
+
 	stop, err := s.d.Watch(s.d.Endpoint, b.arrived, b.backlog, b.disconnected)
 	if err != nil {
-		return func() {}
+		return func() {
+			b.stop()
+			closeBells()
+		}
 	}
 	// WAKE ON BACKLOG. A seat that starts with mail already waiting was never
 	// told about it — the arrivals happened while nothing was listening — so
@@ -207,6 +221,7 @@ func (s *server) startBell() func() {
 	return func() {
 		b.stop()
 		stop()
+		closeBells()
 	}
 }
 
@@ -334,6 +349,37 @@ func (b *bell) backlog() {
 		b.pending = max(b.pending, n)
 		b.blind = true
 	}
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	b.mu.Unlock()
+	b.fire()
+}
+
+// heard rings for mail that waited until somebody ran `loc bells`.
+//
+// IT IS NOT A BACKLOG. That one runs at start and after a reconnect, and it
+// takes its own call as proof that the watch is back. A listener can come while
+// the broker is away, and would then end a cut that still stands, and a later
+// ring could name the wrong sender. This reads the count and leaves the cut
+// alone. The count says nothing about who sent the mail, so it names nobody.
+func (b *bell) heard() {
+	if b.s.d.Unread == nil {
+		return
+	}
+	n, err := b.s.d.Unread(b.s.d.Endpoint)
+	if err != nil || n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	if b.stopped {
+		b.mu.Unlock()
+		return
+	}
+	b.pending = max(b.pending, n)
+	b.blind = true
+	b.senders = nil
 	if b.timer != nil {
 		b.timer.Stop()
 		b.timer = nil
