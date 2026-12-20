@@ -32,6 +32,10 @@ const (
 	pidFlag    = "--pid"
 )
 
+// toolsFlag is the one flag a deployment writes: serve the tools and hold no
+// seat, because `loc attend` holds it.
+const toolsFlag = "--tools"
+
 // mcpVerb serves this seat to whatever agent runtime launched it.
 //
 // It is the ONE VERB THAT DOES NOT RETURN. Every other verb performs one
@@ -57,6 +61,8 @@ func mcpVerb(args []string) error {
 		return mcpServe(os.Getppid())
 	case len(args) == 1 && args[0] == launchFlag:
 		return mcpParent()
+	case len(args) == 1 && args[0] == toolsFlag:
+		return mcpTools()
 	case len(args) == 3 && args[0] == serveFlag && args[1] == pidFlag:
 		pid, err := strconv.Atoi(args[2])
 		if err != nil || pid <= 0 {
@@ -259,6 +265,18 @@ func mcpServe(runtimePID int) error {
 	d.Signals = sig
 	d.Ppid = func() int { return runtimePID }
 	return mcpserve.Serve(context.Background(), d, &mcp.StdioTransport{})
+}
+
+// mcpTools serves the tools for a seat that `loc attend` holds. There is
+// nothing to give up at the end, so there is no second generation and no
+// signal handler.
+func mcpTools() error {
+	d, release, err := mcpDeps()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return mcpserve.ServeTools(context.Background(), d, &mcp.StdioTransport{})
 }
 
 // beforeDial is the seam a test replaces to hold the startup open at the one

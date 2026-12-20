@@ -738,3 +738,25 @@ runtime.
 **Consequences:** A bell starts one process and not a seat's whole set of tools, and the courier cannot
 reach them. A `child ended exit 1` line in a delivery log is again a sign of a fault. If the two tools
 ever move into an MCP server, every bell fails and says so (entry 8 describes the same kind of failure).
+
+---
+
+## 21. Why a seat can be held from outside the runtime
+
+**Context:** `loc mcp` takes the end of its input as the agent's goodbye. Grok Build ends its MCP servers
+when a session goes idle and starts them again at the next prompt, so each pause cost the seat, the
+queue and the mail (#260). On macOS its sandbox also stops `ps`, which `loc` reads start times with, so
+a live seat looked dead from inside.
+
+**Decision:** `loc attend` holds the seat beside the agent, and `loc mcp --tools` serves the tools and holds
+nothing. The deployment says which shape it uses. The server does not work it out, because a second
+agent started by mistake under the same name would then share the first one's mail without a word.
+
+**The row is marked, and the mark is what protects it.** A plain `loc mcp` refuses a marked row whatever its
+process looks like. Two honest readings would otherwise take the seat: inside the sandbox the agent
+reads as dead, and a server the agent started has the registered process as its parent. One forgotten
+word in a config would then delete the queue again.
+
+**Consequences:** A seat held this way has one more process, and that process asks the kernel once a second
+whether the agent exists. Only "no such process" ends the seat. An unreadable start time never counts
+as a death, here or in the sweep.

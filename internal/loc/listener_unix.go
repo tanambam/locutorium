@@ -17,3 +17,8 @@ import "syscall"
 // gives EPERM and reads here as not alive, which is the behaviour this call
 // has always had.
 func PidAlive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+// PidGone reports whether the kernel says there is no such process. It is not
+// the opposite of PidAlive: a process this user may not signal is neither. Use
+// it where a wrong "gone" costs something.
+func PidGone(pid int) bool { return syscall.Kill(pid, 0) == syscall.ESRCH }

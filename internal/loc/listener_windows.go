@@ -37,3 +37,7 @@ func PidAlive(pid int) bool {
 	}
 	return code == stillActive
 }
+
+// PidGone reports whether the process is not running. The two failures of
+// PidAlive cannot be told apart here.
+func PidGone(pid int) bool { return !PidAlive(pid) }

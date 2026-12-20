@@ -115,7 +115,11 @@ func (s *server) read(peek bool) (*mcp.CallToolResult, any, error) {
 
 	var b bytes.Buffer
 	c := &queueCount{w: &b}
+	notHeld := s.notHeld()
 	if err := s.d.Read(c, peek); err != nil {
+		if notHeld != "" {
+			return nil, nil, fmt.Errorf("loc: %w (%s)", err, notHeld)
+		}
 		return nil, nil, fmt.Errorf("loc: %w", err)
 	}
 	// WHAT WAS HANDED OVER IS WRITTEN DOWN. The bell carried no body, so if
@@ -124,7 +128,11 @@ func (s *server) read(peek bool) (*mcp.CallToolResult, any, error) {
 	// message that was read and never shown findable afterwards.
 	s.log(fmt.Sprintf("read %s handed=%d", s.d.Endpoint, c.n))
 
-	return text(ReadReminder + "\n\n" + b.String()), nil, nil
+	head := ReadReminder + "\n\n"
+	if notHeld != "" {
+		head += "loc: " + notHeld + "\n\n"
+	}
+	return text(head + b.String()), nil, nil
 }
 
 // emit publishes one activity event for this seat, naming the tool.

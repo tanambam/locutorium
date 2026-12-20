@@ -91,6 +91,10 @@ type Deps struct {
 	// moment there is.
 	Signals <-chan os.Signal
 
+	// HoldCheck is how often Hold asks whether the agent's process exists.
+	// Zero is holdCheck.
+	HoldCheck time.Duration
+
 	// Notify rings the seat's bell. Left nil, the server builds the notifier
 	// that the seat's LOC_LISTENER_TYPE names.
 	Notify Notifier
@@ -196,6 +200,8 @@ func Serve(ctx context.Context, d Deps, t mcp.Transport) error {
 	// means the runtime shows this server as failed, which is the truth.
 	if held, err := heldByAnother(d); err != nil {
 		return err
+	} else if held != nil && held.Holder != "" {
+		return heldByAttend(d.Endpoint, held)
 	} else if held != nil {
 		return heldElsewhere(d.Endpoint, held)
 	}
@@ -252,6 +258,11 @@ type server struct {
 	// it back. Nil until register succeeds, and nil after it when the verb
 	// handed back no row; depart treats both the same way (see depart).
 	own *tenure
+	// holder marks the row this server writes: HolderAttend when Hold runs it,
+	// empty when a runtime's own MCP server does.
+	holder string
+	// toolsOnly says this server holds no seat (ServeTools).
+	toolsOnly bool
 }
 
 // tenure is what tells one registration of a seat from another: the runtime's
@@ -273,8 +284,9 @@ func tenureOf(r *model.Registration) tenure {
 
 // departReason describes why the server is departing.
 type departReason struct {
-	kind   string // "eof" or "signal"
+	kind   string // "eof", "signal", "gone" or "unstarted"
 	signal os.Signal
+	pid    int // the agent's, for "gone"
 }
 
 // wait blocks until the runtime lets go: stdin reaches EOF (the runtime
@@ -346,7 +358,7 @@ func (s *server) register(clientVersion string) error {
 	if err != nil {
 		return err
 	}
-	reg, err := s.d.Subscribe([]string{
+	args := []string{
 		s.d.Endpoint,
 		"--pid", strconv.Itoa(s.d.Ppid()),
 		"--type", os.Getenv("LOC_LISTENER_TYPE"),
@@ -354,7 +366,11 @@ func (s *server) register(clientVersion string) error {
 		"--version", clientVersion,
 		"--display", agentToken(s.d.Endpoint),
 		"--cwd", cwd,
-	})
+	}
+	if s.holder != "" {
+		args = append(args, "--holder", s.holder)
+	}
+	reg, err := s.d.Subscribe(args)
 	if err != nil {
 		return err
 	}
@@ -413,6 +429,17 @@ func (s *server) displaceOrRefuse() error {
 	held, err := model.Load(s.d.Endpoint)
 	if err != nil || held == nil {
 		return err
+	}
+	if held.Holder != "" {
+		// A marked row is another holder's. A runtime's own server never takes
+		// one, whatever its process looks like. Another holder takes it only
+		// when the agent it was held for has certainly left.
+		if s.holder == "" {
+			return heldByAttend(s.d.Endpoint, held)
+		}
+		if !agentLeft(held) {
+			return attendedElsewhere(s.d.Endpoint, held)
+		}
 	}
 	// Asked once. A process can die between two questions, and the branch
 	// taken must be the one the log line below describes.
@@ -473,7 +500,7 @@ func heldByAnother(d Deps) (*model.Registration, error) {
 	if err != nil || held == nil {
 		return nil, err
 	}
-	if held.Alive() && held.Process.PID != d.Ppid() {
+	if held.Holder != "" || (held.Alive() && held.Process.PID != d.Ppid()) {
 		return held, nil
 	}
 	return nil, nil
@@ -493,6 +520,10 @@ func (s *server) logGoodbye(reason departReason) {
 		s.log(fmt.Sprintf("goodbye %s: eof", s.d.Endpoint))
 	} else if reason.kind == "signal" {
 		s.log(fmt.Sprintf("goodbye %s: signal %s", s.d.Endpoint, reason.signal.String()))
+	} else if reason.kind == "unstarted" {
+		s.log(fmt.Sprintf("goodbye %s: the agent never started", s.d.Endpoint))
+	} else if reason.kind == "gone" {
+		s.log(fmt.Sprintf("goodbye %s: pid %d is gone", s.d.Endpoint, reason.pid))
 	}
 }
 
@@ -632,6 +663,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Wd == nil {
 		d.Wd = os.Getwd
+	}
+	if d.HoldCheck == 0 {
+		d.HoldCheck = holdCheck
 	}
 	if d.Stderr == nil {
 		d.Stderr = os.Stderr
