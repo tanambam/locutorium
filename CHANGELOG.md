@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.21](https://github.com/tanambam/locutorium/compare/v0.0.20...v0.0.21) (2026-12-20)
+
+
+### Features
+
+* **attend:** hold an agent's seat from outside its MCP server ([#263](https://github.com/tanambam/locutorium/issues/263)) ([8fca566](https://github.com/tanambam/locutorium/commit/8fca566c0a17aac88c392ff64f91a69abd4ac900))
+
+
+### Bug Fixes
+
+* **mcpserve:** the courier starts no MCP servers ([#261](https://github.com/tanambam/locutorium/issues/261)) ([40707a8](https://github.com/tanambam/locutorium/commit/40707a897301f895fe25c4a6b7898d3f8046bff3))
+
 ## [0.0.20](https://github.com/tdebasis/locutorium/compare/v0.0.19...v0.0.20) (2026-11-22)
 
 
