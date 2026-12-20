@@ -1008,9 +1008,10 @@ env = { LOC_IDENTITY = "<instance>.<agent>", LOC_LISTENER_TYPE = "tmux", LOC_LIS
 `LOC_LISTENER_TYPE` and `LOC_LISTENER_ADDRESS` are required; the server refuses to start without
 them (above). Neither is validated or interpreted — see `subscribe`'s `--type` and `--address`.
 
-**A runtime that stops its servers.** Some runtimes end their MCP servers when the session goes idle and
-start them again at the next prompt. With plain `loc mcp` the seat, its queue and its mail go each
-time, and nothing wakes the idle agent. Start such an agent with `loc attend` (below), and configure
+**A runtime that replaces its servers.** Some runtimes end an MCP server and start another while the session
+runs, and some start it in a sandbox where `ps` cannot run. With plain `loc mcp` the first costs the
+seat, its queue and its mail, and the second lets the sweep remove a working agent's registration. Then
+nothing wakes the agent. Start such an agent with `loc attend` (below), and configure
 its server as `args = ["mcp", "--tools"]`.
 
 `loc mcp --tools` serves the four tools and holds nothing. It registers no seat, rings no bell, writes

@@ -105,7 +105,7 @@ answers this by not being the process the runtime kills: it runs one generation 
 same descriptors, so the runtime's own exit closing those descriptors is a goodbye the kill cannot
 take away, and in the common case the seat is freed within the departure bound.
 
-**`loc attend` is the host for a runtime that stops its servers.** It registers the seat under its own
+**`loc attend` is the host for a runtime that replaces its servers.** It registers the seat under its own
 process id and then becomes the agent, so the id is received for free and belongs to the agent
 itself (`CLI.md` §attend).
 

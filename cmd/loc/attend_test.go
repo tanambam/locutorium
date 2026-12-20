@@ -94,7 +94,7 @@ func queued(t *testing.T) int {
 }
 
 // #260. THE RUNTIME STARTS AND ENDS ITS SERVER THREE TIMES, as one does that
-// stops its servers between prompts. The seat, the queue and the mail stay, and
+// replaces its servers while the session runs. The seat, the queue and the mail stay, and
 // the bell rings while no server runs at all.
 func TestAttend_TheSeatOutlivesTheRuntimesServers(t *testing.T) {
 	bin := buildLoc(t)

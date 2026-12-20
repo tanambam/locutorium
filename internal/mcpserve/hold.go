@@ -15,10 +15,10 @@ import (
 // A SEAT HELD FROM OUTSIDE THE RUNTIME (#260).
 //
 // Serve ties the seat to the runtime's MCP server: the server's end is the
-// agent's goodbye. That is wrong for a runtime that ends its servers when the
-// session goes idle and starts them again at the next prompt. The seat, the
-// queue and the mail would go each time, and the bell with them, for exactly
-// the agent the bell exists to wake.
+// agent's goodbye. That is wrong for a runtime that replaces its servers
+// while the session runs: the seat, the queue and the mail would go each time.
+// It is wrong again for one that starts them where ps cannot run. The row then
+// carries no start time, reads as dead, and is swept from under a live agent.
 //
 // Hold is the other shape. `loc attend` starts it beside the agent, not below
 // it, and it keeps the seat for as long as the agent's process exists. The

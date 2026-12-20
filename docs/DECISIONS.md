@@ -743,10 +743,11 @@ ever move into an MCP server, every bell fails and says so (entry 8 describes th
 
 ## 21. Why a seat can be held from outside the runtime
 
-**Context:** `loc mcp` takes the end of its input as the agent's goodbye. Grok Build ends its MCP servers
-when a session goes idle and starts them again at the next prompt, so each pause cost the seat, the
-queue and the mail (#260). On macOS its sandbox also stops `ps`, which `loc` reads start times with, so
-a live seat looked dead from inside.
+**Context:** `loc mcp` takes the end of its input as the agent's goodbye. Grok Build replaces its MCP
+servers while the session runs: one at the launch and another at the first prompt. Each end cost the
+seat, the queue and the mail (#260). On macOS its sandbox also stops `ps`, which `loc` reads start times
+with. So the next server registered a row with no start time, the sweep read that as a process that is
+gone, and it removed the row of an idle agent that still ran.
 
 **Decision:** `loc attend` holds the seat beside the agent, and `loc mcp --tools` serves the tools and holds
 nothing. The deployment says which shape it uses. The server does not work it out, because a second
