@@ -13,7 +13,7 @@ VERSION := $(shell git describe --tags --dirty --always 2>/dev/null | sed 's/^v/
 GO      ?= go
 BIN     := build/bin/loc
 
-.PHONY: build test clean clean-check
+.PHONY: build test clean clean-check notices
 
 # Default: the thing this file is for. It refuses to build a tree that carries
 # this machine's private vocabulary — see clean-check.
@@ -33,6 +33,11 @@ test:
 
 clean:
 	rm -rf build
+
+# The licences of the code linked into loc. `make test` fails when the file is
+# out of date, and this writes it again.
+notices:
+	$(GO) run ./tools/notices
 
 # THE PRIVATE-VOCABULARY CHECK ALWAYS RUNS, AND THE SCRIPT DECIDES WHAT IT CAN
 # MEASURE. The forbidden list is deployment data: a maintainer's names, paths
