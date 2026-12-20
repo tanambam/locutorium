@@ -641,8 +641,26 @@ func statusEndpoint(w io.Writer, endpoint string) error {
 	}
 	// An unregistered endpoint is a truthful answer to a fair question, not a
 	// failure: the caller asked whether anyone is there, and nobody is.
-	_, err = io.WriteString(w, model.Derive(endpoint, reg, askAttendance(endpoint), act, time.Now(), window))
+	_, err = io.WriteString(w, model.Derive(endpoint, reg, askAttendance(endpoint), act, time.Now(), window)+bellsLine(endpoint, reg))
 	return err
+}
+
+// bellsLine is a fifth fact, and only a seat of the `bells` type has it: whether
+// anybody runs `loc bells` for it. Without that the seat is registered and
+// attending, and no message wakes it.
+func bellsLine(endpoint string, reg *model.Registration) string {
+	if reg == nil || reg.Agent.Type != mcpserve.ListenerBells {
+		return ""
+	}
+	heard, err := mcpserve.BellsHeard(endpoint)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("  bells:      unknown (could not ask: %v)\n", err)
+	case heard:
+		return "  bells:      yes ('loc bells' is listening)\n"
+	default:
+		return "  bells:      no (nobody runs 'loc bells'; no message wakes this agent)\n"
+	}
 }
 
 // askAttendance puts the send path's own question to the medium: is there a

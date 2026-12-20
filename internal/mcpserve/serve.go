@@ -405,7 +405,14 @@ func (s *server) requireListenerEnv() error {
 		missing = append(missing, "LOC_LISTENER_ADDRESS")
 	}
 	if len(missing) == 0 {
-		return nil
+		if os.Getenv("LOC_LISTENER_TYPE") != ListenerBells {
+			return nil
+		}
+		err := validBellsSocket(s.d.Endpoint)
+		if err != nil {
+			s.warn(err.Error())
+		}
+		return err
 	}
 	err := fmt.Errorf("%s not set; loc mcp will not start without it, and there is no default",
 		strings.Join(missing, " and "))

@@ -43,18 +43,19 @@ type Notifier interface {
 	Ring(endpoint, address, bell, courier string) error
 }
 
-// The five listener types. A deployment sets one of these in
+// The six listener types. A deployment sets one of these in
 // LOC_LISTENER_TYPE, and `subscribe` refuses anything else.
 const (
 	ListenerTmux    = "tmux"
 	ListenerHerdr   = "herdr"
 	ListenerClaude  = "claude"
 	ListenerWebhook = "webhook"
+	ListenerBells   = "bells"
 	ListenerNone    = "none"
 )
 
 // ListenerTypes is the closed set, in the order a refusal names them.
-var ListenerTypes = []string{ListenerTmux, ListenerHerdr, ListenerClaude, ListenerWebhook, ListenerNone}
+var ListenerTypes = []string{ListenerTmux, ListenerHerdr, ListenerClaude, ListenerWebhook, ListenerBells, ListenerNone}
 
 // ValidListenerType reports whether a registered type has a notifier behind
 // it. A type with no notifier is refused at `subscribe`, because a seat
@@ -172,6 +173,8 @@ func newNotifier(listenerType string, log func(string), now func() time.Time) (N
 		return &courierNotifier{log: log, now: now, last: map[string]time.Time{}}, nil
 	case ListenerWebhook:
 		return newWebhookNotifier(log), nil
+	case ListenerBells:
+		return &bellsNotifier{log: log}, nil
 	default:
 		return silentNotifier{}, nil
 	}

@@ -105,7 +105,7 @@ it:
 | variable | what it says |
 |---|---|
 | `LOC_LISTENER_TYPE` | which notifier rings this seat. `subscribe` refuses any value outside the set below. |
-| `LOC_LISTENER_ADDRESS` | where that notifier delivers: a pane target for `tmux`, `<herdr session>/<agent name>` for `herdr`, a session name for `claude`, a loopback `http` URL for `webhook`. |
+| `LOC_LISTENER_ADDRESS` | where that notifier delivers: a pane target for `tmux`, `<herdr session>/<agent name>` for `herdr`, a session name for `claude`, a loopback `http` URL for `webhook`. `bells` does not use it, and it must still be set: write the seat's own name. |
 
 | type | what it does |
 |---|---|
@@ -113,6 +113,7 @@ it:
 | `herdr` | types one bell line into an agent that herdr runs, then submits it. It asks herdr for the agent's state first and waits while the agent is working or at a dialog. It reads no screen, for any agent kind: a draft in the box is not seen, so the bell is added to it and submitted with it, and an open menu that herdr reports as idle can take the bell. |
 | `claude` | starts one Claude session to carry the bell to the seat. At most one session per seat per 30 seconds. |
 | `webhook` | sends the bell as one HTTP `POST` to a URL on the same machine. The request is not signed. `429` and `503` mean that the receiver is busy. `202` with the reply header `Loc-Bell: held` means that the receiver has the bell and will deliver it later. |
+| `bells` | types nothing. It hands the line to `loc bells`, which the agent runs in the background, for a runtime that wakes its agent on a background command's output. While nobody runs it, each try is `refused`, and `loc status <endpoint>` says so. [`CLI.md` §bells](CLI.md#bells) |
 | `none` | rings nothing. The seat finds its mail on its next `loc read`. |
 
 There is no fallback from one notifier to another. A bell that could not ring is written to

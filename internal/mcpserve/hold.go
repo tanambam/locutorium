@@ -209,6 +209,20 @@ func (s *server) notHeld() string {
 		s.d.Endpoint)
 }
 
+// notHeard is what the server says when the seat's bell goes to `loc bells` and
+// nobody runs it, or "". The agent is the one who can start it, and nothing
+// else tells it: no bell can.
+func (s *server) notHeard() string {
+	held, err := model.Load(s.d.Endpoint)
+	if err != nil || held == nil || held.Agent.Type != ListenerBells {
+		return ""
+	}
+	if heard, err := BellsHeard(s.d.Endpoint); err != nil || heard {
+		return ""
+	}
+	return "nobody runs 'loc bells' for this seat, so no message can wake you; start it in the background now"
+}
+
 // heldByAttend refuses a seat that `loc attend` holds. The row's mark decides
 // and nothing about its process does. Inside a sandbox that cannot run ps, a
 // live agent reads as dead; and a server the agent itself started has the
