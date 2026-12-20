@@ -719,3 +719,22 @@ busy refusal gets.
   `loc transcript` prints `held` as it prints the other results.
 - **The change is minor.** The envelope is unchanged. The record gains one `result` value and the
   config gains one setting. Day files written before this change read as they did.
+
+---
+
+## 20. Why the courier starts no MCP servers
+
+*(About Claude Code, for the reason given in entry 4.)*
+
+**Context:** The courier is a full Claude session that runs in the seat's own folder. It started every MCP
+server that the seat and the account configure. In one deployment that was 22 servers for one bell,
+mail and calendar servers among them. The seat's own `loc mcp` was one of them. The seat was already
+held, so that second server was refused, and each ring left two `child ended exit 1` lines in the
+delivery log. The courier uses two tools, `ListAgents` and `SendMessage`, and both are built into the
+runtime.
+
+**Decision:** Pass `--strict-mcp-config` on every call and name no server.
+
+**Consequences:** A bell starts one process and not a seat's whole set of tools, and the courier cannot
+reach them. A `child ended exit 1` line in a delivery log is again a sign of a fault. If the two tools
+ever move into an MCP server, every bell fails and says so (entry 8 describes the same kind of failure).
