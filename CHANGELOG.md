@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.24](https://github.com/tanambam/locutorium/compare/v0.0.23...v0.0.24) (2026-12-21)
+
+
+### Bug Fixes
+
+* **listener:** a read ends the codex bell's hold ([#273](https://github.com/tanambam/locutorium/issues/273)) ([a23c113](https://github.com/tanambam/locutorium/commit/a23c113a55d8c346ca60eaac68feadc6352bfcc4))
+
 ## [0.0.23](https://github.com/tanambam/locutorium/compare/v0.0.22...v0.0.23) (2026-12-21)
 
 
