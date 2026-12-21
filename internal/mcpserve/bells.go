@@ -154,8 +154,11 @@ func (n *bellsNotifier) serve(c net.Conn, endpoint string, joined func()) {
 		if !n.join(c) {
 			return
 		}
-		n.log(fmt.Sprintf("bells %s: 'loc bells' is listening", endpoint))
+		// THE LINE IS WRITTEN AFTER joined() HAS READ THE BACKLOG, so a reader
+		// of the log who sees it knows that mail sent from now on is an
+		// arrival with a sender, not part of a blind count.
 		joined()
+		n.log(fmt.Sprintf("bells %s: 'loc bells' is listening", endpoint))
 		// IT HAS NOTHING MORE TO SAY, so a read returns only when it is gone.
 		_ = c.SetReadDeadline(time.Time{})
 		_, _ = io.Copy(io.Discard, in)
