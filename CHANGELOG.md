@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.23](https://github.com/tanambam/locutorium/compare/v0.0.22...v0.0.23) (2026-12-21)
+
+
+### Features
+
+* **listener:** a codex bell that queues the line in the agent's session ([#268](https://github.com/tanambam/locutorium/issues/268)) ([72c2f13](https://github.com/tanambam/locutorium/commit/72c2f137c293ace186bf43b02d1c0de60b0acc88))
+
 ## [0.0.22](https://github.com/tanambam/locutorium/compare/v0.0.21...v0.0.22) (2026-12-20)
 
 
