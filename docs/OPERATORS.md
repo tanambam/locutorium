@@ -82,6 +82,7 @@ durable; listeners reconnect.
 | `wake_retry_seconds` | `60` | the fixed gap between one try of a seat's bell and the next |
 | `wake_tries` | `3` | how many times a bell tries while mail is unread, before it gives up |
 | `wake_held_recheck_seconds` | `300` | the gap before a bell asks again after the seat's receiver answered that it holds the bell |
+| `codex_hold_warn_minutes` | `60` | how long a bell queued in a Codex session may wait unread before `loc status` warns about it |
 | `courier_model` | `haiku` | the model the `claude` listener's courier runs on, passed as `--model` on every call; chosen on cost, never inherited from the account. `haiku` is the `claude` command's own alias, so it names a newer model when that command moves it; write a full model id to fix one |
 
 Change a key by editing the line; revert it by deleting the line.
@@ -105,7 +106,7 @@ it:
 | variable | what it says |
 |---|---|
 | `LOC_LISTENER_TYPE` | which notifier rings this seat. `subscribe` refuses any value outside the set below. |
-| `LOC_LISTENER_ADDRESS` | where that notifier delivers: a pane target for `tmux`, `<herdr session>/<agent name>` for `herdr`, a session name for `claude`, a loopback `http` URL for `webhook`. `bells` does not use it, and it must still be set: write the seat's own name. |
+| `LOC_LISTENER_ADDRESS` | where that notifier delivers: a pane target for `tmux`, `<herdr session>/<agent name>` for `herdr`, a session name for `claude`, a loopback `http` URL for `webhook`, the session's UUID for `codex`. `bells` does not use it, and it must still be set: write the seat's own name. |
 
 | type | what it does |
 |---|---|
@@ -114,6 +115,7 @@ it:
 | `claude` | starts one Claude session to carry the bell to the seat. At most one session per seat per 30 seconds. |
 | `webhook` | sends the bell as one HTTP `POST` to a URL on the same machine. The request is not signed. `429` and `503` mean that the receiver is busy. `202` with the reply header `Loc-Bell: held` means that the receiver has the bell and will deliver it later. |
 | `bells` | types nothing. It hands the line to `loc bells`, which the agent runs in the background, for a runtime that wakes its agent on a background command's output. While nobody runs it, each try is `refused`, and `loc status <endpoint>` says so. [`CLI.md` §bells](CLI.md#bells) |
+| `codex` | types nothing. It queues the line in the agent's Codex CLI session with `codex queue`, addressed by the session's UUID. After one line, each try is `held` until the seat has read. A closed window still gets turns while Codex's daemon holds the session. [`CLI.md` §mcp](CLI.md#mcp) |
 | `none` | rings nothing. The seat finds its mail on its next `loc read`. |
 
 There is no fallback from one notifier to another. A bell that could not ring is written to
