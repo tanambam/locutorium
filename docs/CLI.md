@@ -824,7 +824,8 @@ reaches it there.
 - **It types nothing.** Text in the session's input box stays as it is. An idle session starts a turn within
   seconds; a busy one takes the line when its turn ends.
 - **One line until the seat reads.** Every queued line is one turn, so after one line each further try is
-  `held` until the seat's unread count is 0. The hold has no time limit: a turn can run for half an hour. A
+  `held` until the seat reads with the `read` tool (a peek counts), or a retry finds nothing unread. The hold has
+  no other end and no time limit: a turn can run for half an hour. A
   line that waits longer than `codex_hold_warn_minutes` is written once to the delivery log and shown by
   `loc status`.
 - **The address is the session's UUID.** A session name is a label any window can set. The notifier also

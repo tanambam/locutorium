@@ -93,6 +93,7 @@ func retryBell(t *testing.T, f *fake, now func() time.Time) (*bell, *schedule, *
 		afterFunc: sch.after,
 	}
 	s.b = b
+	s.held.Store(b)
 	return b, sch, &stderr
 }
 

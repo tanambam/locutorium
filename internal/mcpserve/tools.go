@@ -131,6 +131,15 @@ func (s *server) read(peek bool) (*mcp.CallToolResult, any, error) {
 	// message that was read and never shown findable afterwards.
 	s.log(fmt.Sprintf("read %s handed=%d", s.d.Endpoint, c.n))
 
+	// A READ ENDS A CODEX HOLD (#272). The line queued in the agent's session
+	// asked it to read, and it has. Until now the hold ended only when a retry
+	// found nothing unread, and after a bell that rang no retry runs, so the
+	// seat got one bell and then none. A peek counts: the agent is awake and
+	// has seen its mail, and the cost of clearing early is one more turn.
+	if b := s.held.Load(); b != nil {
+		b.spent()
+	}
+
 	head := ReadReminder + "\n\n"
 	if notice != "" {
 		head += "loc: " + notice + "\n\n"

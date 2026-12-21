@@ -189,3 +189,32 @@ func TestCodexBell_AFailedRingLeavesNoHold(t *testing.T) {
 		t.Fatalf("after a failed ring the next arrival rang %d times in all; want 2", h.rings)
 	}
 }
+
+// ONE BELL, ONE READ, THEN A NEW MESSAGE RINGS AGAIN (#272). This is what a
+// seat does all day: a single message, the agent reads it, and nothing else
+// is unread, so no retry runs to see the count at 0. The read itself must end
+// the hold.
+//
+// PLANT: delete the call to spent() in server.read, and the third arrival
+// below is held: one line in all.
+func TestCodexBell_ASeatsReadEndsTheHold(t *testing.T) {
+	for _, peek := range []bool{false, true} {
+		dir := home(t, "provider = none\n")
+		f := &fake{unread: 1}
+		b, _, h, _ := holdingBell(t, f, func() time.Time { return bellRecordClock })
+
+		b.arrived("workshop.binder")
+		b.fire()
+		if _, _, err := b.s.read(peek); err != nil {
+			t.Fatal(err)
+		}
+		b.arrived("workshop.reeve")
+		b.fire()
+		if h.rings != 2 {
+			t.Fatalf("peek=%v: a read, then a new message, queued %d lines in all; want 2. The record: %v", peek, h.rings, results(t, dir))
+		}
+		if h.reads != 1 {
+			t.Errorf("peek=%v: the notifier was told of %d reads; want 1", peek, h.reads)
+		}
+	}
+}
