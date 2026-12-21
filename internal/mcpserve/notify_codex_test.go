@@ -267,3 +267,31 @@ func TestCodex_StatusSaysWhatWaits(t *testing.T) {
 		t.Errorf("after a read the status line reads %q", line)
 	}
 }
+
+// THE REPORT IS WRITTEN THROUGH A FRESH FILE (the Arbiter's N6): a link planted
+// at the old fixed temporary name is not followed.
+func TestCodex_TheReportFollowsNoPlantedLink(t *testing.T) {
+	bin, _ := fakeCodex(t, 0, queuedFor(codexSeatUUID), "", 0)
+	t.Setenv("LOC_CODEX", bin)
+	n, _ := codexNotifierFor(t)
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := CodexStatePath(seat)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, p+".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Ring(seat, codexSeatUUID, codexBell, ""); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Errorf("the planted link's target was written: %q", b)
+	}
+	if st, _ := ReadCodexState(seat); st.Queued == "" {
+		t.Error("the report was not written")
+	}
+}

@@ -240,11 +240,18 @@ func writeCodexState(endpoint string, st codexState) {
 	if err != nil {
 		return
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	// A FRESH TEMPORARY FILE, never a fixed name: CreateTemp makes it with
+	// O_EXCL, so a link planted in the run folder is not followed.
+	f, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".*.tmp")
+	if err != nil {
 		return
 	}
-	_ = os.Rename(tmp, p)
+	tmp := f.Name()
+	_, werr := f.Write(b)
+	cerr := f.Close()
+	if werr != nil || cerr != nil || os.Rename(tmp, p) != nil {
+		_ = os.Remove(tmp)
+	}
 }
 
 // codexAge says how long ago a time was, in whole minutes.

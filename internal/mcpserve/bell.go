@@ -506,10 +506,24 @@ func (b *bell) ring(n int, courier, from string) error {
 	if from != "" {
 		line = fmt.Sprintf(bellLineFrom, n, from)
 	}
-	err := b.s.d.Notify.Ring(b.s.d.Endpoint, b.s.address, line, courier)
-	if err == nil && holds {
+	// THE HOLD IS SET BEFORE THE RING, not after it. A seat that reads while
+	// `codex queue` runs brings the count to 0 inside that second; spent()
+	// then clears this mark, and the bell stays free. Set after the ring, the
+	// mark would land on a seat with nothing unread, and nothing would ever
+	// clear it. A ring that failed takes its own mark back.
+	var mark time.Time
+	if holds {
+		mark = b.s.d.Now()
 		b.mu.Lock()
-		b.queuedAt, b.warned = b.s.d.Now(), false
+		b.queuedAt, b.warned = mark, false
+		b.mu.Unlock()
+	}
+	err := b.s.d.Notify.Ring(b.s.d.Endpoint, b.s.address, line, courier)
+	if err != nil && holds {
+		b.mu.Lock()
+		if b.queuedAt.Equal(mark) {
+			b.queuedAt = time.Time{}
+		}
 		b.mu.Unlock()
 	}
 	if errors.Is(err, ErrBusy) || errors.Is(err, ErrHeld) {

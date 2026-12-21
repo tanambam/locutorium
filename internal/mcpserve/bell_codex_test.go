@@ -5,6 +5,7 @@ package mcpserve
 // 0. A hold never ends on a timer; a line that waits too long is said once.
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,11 +14,21 @@ import (
 // holdingNotifier stands for the codex listener: it counts rings and reads.
 type holdingNotifier struct {
 	rings, reads int
+	// during, when set, runs inside the next Ring, before it answers.
+	during func()
+	err    error
 }
 
-func (h *holdingNotifier) Ring(_, _, _, _ string) error { h.rings++; return nil }
-func (h *holdingNotifier) HoldsUntilRead() bool         { return true }
-func (h *holdingNotifier) Read(string)                  { h.reads++ }
+func (h *holdingNotifier) Ring(_, _, _, _ string) error {
+	h.rings++
+	if f := h.during; f != nil {
+		h.during = nil
+		f()
+	}
+	return h.err
+}
+func (h *holdingNotifier) HoldsUntilRead() bool { return true }
+func (h *holdingNotifier) Read(string)          { h.reads++ }
 
 func holdingBell(t *testing.T, f *fake, now func() time.Time) (*bell, *schedule, *holdingNotifier, func() string) {
 	t.Helper()
@@ -133,5 +144,48 @@ func TestCodexBell_OtherListenersNeverHold(t *testing.T) {
 	f.mu.Unlock()
 	if n != 2 {
 		t.Errorf("two arrivals rang %d times on a listener that does not hold; want 2", n)
+	}
+}
+
+// A READ WHILE THE LINE IS BEING QUEUED LEAVES NO HOLD (the Arbiter's N5).
+// `codex queue` takes about a second, and a seat already awake can read in it.
+//
+// PLANT: set b.queuedAt after Notify.Ring returns instead of before, and the
+// next arrival is held for ever.
+func TestCodexBell_AReadDuringTheRingLeavesNoHold(t *testing.T) {
+	home(t, "provider = none\n")
+	f := &fake{unread: 1}
+	b, _, h, _ := holdingBell(t, f, func() time.Time { return bellRecordClock })
+	h.during = func() {
+		f.mu.Lock()
+		f.unread = 0
+		f.mu.Unlock()
+		b.spent()
+	}
+	b.arrived("workshop.binder")
+	b.fire()
+	f.mu.Lock()
+	f.unread = 1
+	f.mu.Unlock()
+	b.arrived("workshop.binder")
+	b.fire()
+	if h.rings != 2 {
+		t.Fatalf("after a read during the ring, the next arrival queued %d lines in all; want 2", h.rings)
+	}
+}
+
+// A RING THAT FAILED LEAVES NO HOLD: nothing is queued, so the next try rings.
+func TestCodexBell_AFailedRingLeavesNoHold(t *testing.T) {
+	home(t, "provider = none\n")
+	f := &fake{unread: 1}
+	b, _, h, _ := holdingBell(t, f, func() time.Time { return bellRecordClock })
+	h.err = errors.New("codex queue exit 1")
+	b.arrived("workshop.binder")
+	b.fire()
+	h.err = nil
+	b.arrived("workshop.binder")
+	b.fire()
+	if h.rings != 2 {
+		t.Fatalf("after a failed ring the next arrival rang %d times in all; want 2", h.rings)
 	}
 }
