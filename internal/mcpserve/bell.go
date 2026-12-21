@@ -603,8 +603,12 @@ func (b *bell) counted(n int, result, reason string) {
 	case resultHeld:
 		// A HELD BELL IS NOT A FAILED ONE. It goes to the delivery log and
 		// not to the runtime's log, which is where a broken bell shouts.
-		b.s.log(fmt.Sprintf("bell %s held by the receiver; asking again in %s",
-			b.s.d.Endpoint, heldGap))
+		who := "by the receiver"
+		if h, ok := b.s.d.Notify.(holdsUntilRead); ok && h.HoldsUntilRead() {
+			who = "until the seat reads: one line is queued in its session"
+		}
+		b.s.log(fmt.Sprintf("bell %s held %s; asking again in %s",
+			b.s.d.Endpoint, who, heldGap))
 	default:
 		// A BELL THAT COULD NOT RING SAYS SO, and is never recorded as a wake.
 		b.s.warn(fmt.Sprintf("bell failed %s: %s", b.s.d.Endpoint, reason))

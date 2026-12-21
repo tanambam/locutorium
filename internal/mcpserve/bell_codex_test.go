@@ -57,6 +57,9 @@ func TestCodexBell_OneLineUntilTheSeatReads(t *testing.T) {
 	if minN != 1 {
 		t.Errorf("the breaker was charged %d times; a held try is not charged", minN)
 	}
+	if log := delivery(t, dir); !strings.Contains(log, "bell "+seat+" held until the seat reads") {
+		t.Errorf("the delivery log does not say why the bell is held: %q", log)
+	}
 }
 
 // THE HOLD ENDS WHEN THE COUNT IS 0, and the next arrival queues a new line.
