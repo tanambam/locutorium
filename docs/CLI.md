@@ -551,6 +551,11 @@ workshop.scribe
 A seat of the `bells` type has a fifth line, `bells:`. It says whether anybody runs `loc bells` for it: `yes`,
 `no`, or `unknown` when the process that holds the seat did not answer.
 
+A seat of the `codex` type has a fifth line, `codex:`. It names the `codex` that rings it, says whether a bell
+is queued in the session and not read yet, with its age, and gives the last failure. Without an endpoint,
+`loc status` adds `codex bell queued <age> ago and not read` to a seat's row when the bell has waited longer
+than `codex_hold_warn_minutes`.
+
 **`attending` asks the broker whether this endpoint holds a queue, and reads it beside the row.**
 Those are the two questions the send path asks, so a `no` here means a send to this endpoint is
 refused now. A seat whose queue is
@@ -739,7 +744,7 @@ Context Protocol. It does not return: it holds the seat for the life of the runt
 reached — and `LOC_LISTENER_ADDRESS` — where to reach it. `loc mcp` never guesses at either.
 
 The type is a closed set, because it chooses the notifier that rings the seat. `subscribe` refuses
-any other value and names these six.
+any other value and names these seven.
 
 | type | what it does | what the address is |
 |---|---|---|
@@ -748,6 +753,7 @@ any other value and names these six.
 | `claude` | runs a one-shot `claude -p` courier that delivers the bell with `SendMessage` | a tmux pane id the courier matches a session by |
 | `webhook` | sends the bell as one HTTP `POST` | a loopback `http` URL, such as `http://127.0.0.1:8644/hooks/bell` |
 | `bells` | hands the bell to `loc bells`, which the agent runs in the background; it types nothing | unused, and still required; write the seat's own name |
+| `codex` | queues the bell in the agent's Codex CLI session with `codex queue`; it types nothing | the session's UUID, such as `01a296d6-d89e-7a52-8488-560f99338662`; a session name is refused |
 | `none` | rings nothing; the seat finds its mail on the next `read` | unused, and still required |
 
 **Finding the address.** Run this inside the pane:
@@ -810,6 +816,28 @@ the bell can land in the middle of the sentence.** Where the runtime can wake it
 background command, the `bells` type avoids this. `subscribe` refuses an address that is not
 `<session>/<agent name>`. When it rings, its delivery log line names the state herdr reported, for
 example `nudge house.bob rang '…' (herdr state: idle)`.
+
+The `codex` notifier runs `codex queue --thread <uuid> --message <line>`, with no shell (Codex CLI 0.149 or
+later; measured on 0.179.0). An interactive Codex session runs on a shared local daemon, and the queued line
+reaches it there.
+
+- **It types nothing.** Text in the session's input box stays as it is. An idle session starts a turn within
+  seconds; a busy one takes the line when its turn ends.
+- **One line until the seat reads.** Every queued line is one turn, so after one line each further try is
+  `held` until the seat's unread count is 0. The hold has no time limit: a turn can run for half an hour. A
+  line that waits longer than `codex_hold_warn_minutes` is written once to the delivery log and shown by
+  `loc status`.
+- **The address is the session's UUID.** A session name is a label any window can set. The notifier also
+  checks that Codex says it queued the line for that UUID, and records `failed` when it names another.
+- **The line is the bell's own text and nothing else.** A queued line is recorded in the session as a user
+  turn. It starts with `[LOC] 🔔`, and any name that is not a plain lowercase name is replaced by a fixed
+  line with no names.
+- **A closed window still gets turns.** While the daemon holds the session loaded, a queued line runs a full
+  turn with nobody watching. No `--resume` is passed, so a session the daemon has not loaded is not started.
+- **Which `codex`:** `LOC_CODEX`, an absolute path, or else the first `codex` on `PATH`. Set `LOC_CODEX` for
+  a holder started by launchd or a terminal multiplexer, whose `PATH` can differ from your shell's.
+- **Finding the UUID:** the session's file name under `~/.codex/sessions/` ends with it, and
+  `codex resume` lists sessions.
 
 The `claude` notifier spawns at most one courier per seat per 30 seconds. A ring inside that window
 is dropped and logged `rate-limited`. Nothing is lost, because the queue holds the message.
@@ -1135,6 +1163,7 @@ unless it says not to.
 | `wake_retry_seconds` | `60` | the fixed gap between one try of a seat's bell and the next (`loc mcp`) |
 | `wake_tries` | `3` | how many times a bell tries while mail is unread, before it gives up (`loc mcp`) |
 | `wake_held_recheck_seconds` | `300` | the gap before a bell asks again after the seat's receiver answered that it holds the bell (`loc mcp`) |
+| `codex_hold_warn_minutes` | `60` | how long a bell queued in a Codex session may wait unread before `loc status` warns about it (`loc mcp`) |
 | `courier_model` | `haiku` | the model the `claude` listener's courier runs on, passed as `--model` on every call; chosen on cost, never inherited from the account. `haiku` is the `claude` command's own alias, so it names a newer model when that command moves it; write a full model id to fix one (`loc mcp`) |
 
 **`idle_window` is the old name of `idle_timeout`.** `loc` never rewrites a config file that exists,
@@ -1144,7 +1173,7 @@ the value in force.
 
 **The defaults live in one table**, `internal/config/keys.go`. `loc start` writes the file from it on
 first run, with each key's comment above it, so the file and the code cannot drift apart.
-`wake_retry_seconds`, `wake_tries`, `wake_held_recheck_seconds` and `courier_model` are in that table. `wake_window_seconds`,
+`wake_retry_seconds`, `wake_tries`, `wake_held_recheck_seconds`, `courier_model` and `codex_hold_warn_minutes` are in that table. `wake_window_seconds`,
 `wake_breaker_per_minute` and `wake_breaker_per_hour` are the deployment's and are not.
 
 **A default is not a deployment.** Every key above has one, so a home with no `config` file reads a

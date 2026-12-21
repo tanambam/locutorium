@@ -176,6 +176,28 @@ type bell struct {
 	minuteBucket, hourBucket int64
 	minuteN, hourN           int
 	tripped                  bool
+
+	// queuedAt is when the line now waiting in the agent's session was
+	// queued, for a notifier that holds the bell until the seat reads
+	// (holdsUntilRead); zero when none waits. warned says the one warning for
+	// a line that waited too long has been written.
+	queuedAt time.Time
+	warned   bool
+	holdWarn time.Duration
+}
+
+// holdsUntilRead is a notifier whose every ring is one more turn for the
+// agent: the codex listener (#267). Three lines queued during one busy turn
+// ran as three turns, so the bell holds after one line until the seat's
+// unread count reaches 0, and tells the notifier when it has.
+//
+// THE HOLD NEVER EXPIRES ON A TIMER. A review turn can run for half an hour
+// with the line still queued and mail unread, and a second line then is the
+// pile-up this exists to stop. A line lost with its session is shown instead:
+// one warning in the delivery log, and the age in `loc status`.
+type holdsUntilRead interface {
+	HoldsUntilRead() bool
+	Read(endpoint string)
 }
 
 // startBell begins listening and returns the function that stops it. A medium
@@ -189,6 +211,7 @@ func (s *server) startBell() func() {
 		perHour:   configInt("wake_breaker_per_hour", defaultBreakerHour),
 		gap:       time.Duration(tableInt(config.WakeRetrySeconds)) * time.Second,
 		heldGap:   time.Duration(tableInt(config.WakeHeldRecheckSeconds)) * time.Second,
+		holdWarn:  time.Duration(tableInt(config.CodexHoldWarnMinutes)) * time.Minute,
 		maxTries:  tableInt(config.WakeTries),
 		afterFunc: time.AfterFunc,
 	}
@@ -341,6 +364,7 @@ func (b *bell) backlog() {
 	}
 	if n <= 0 {
 		b.mu.Unlock()
+		b.spent()
 		return
 	}
 	if n > b.pending || wasCut {
@@ -435,6 +459,24 @@ func (b *bell) ring(n int, courier, from string) error {
 		return errSuppressed
 	}
 	now := b.s.d.Now()
+	holder, holds := b.s.d.Notify.(holdsUntilRead)
+	holds = holds && holder.HoldsUntilRead()
+	if holds && !b.queuedAt.IsZero() {
+		// ONE LINE PER UNREAD SPELL. The line already queued will make the
+		// agent read everything, this mail included. The try is held: it
+		// spends no try and takes no charge from the breaker.
+		age := now.Sub(b.queuedAt)
+		warn := !b.warned && age >= b.holdWarn
+		if warn {
+			b.warned = true
+		}
+		b.mu.Unlock()
+		if warn {
+			b.s.warn(fmt.Sprintf("bell %s: the line queued %s ago is still not read; if the session is gone or its daemon restarted, the seat has no bell until it reads",
+				b.s.d.Endpoint, age.Round(time.Minute)))
+		}
+		return heldAnswer{fmt.Errorf("a bell is queued in the agent's session, not read yet")}
+	}
 	b.roll(now)
 	if b.minuteN >= b.perMin || b.hourN >= b.perHour {
 		first := !b.tripped
@@ -464,7 +506,26 @@ func (b *bell) ring(n int, courier, from string) error {
 	if from != "" {
 		line = fmt.Sprintf(bellLineFrom, n, from)
 	}
+	// THE HOLD IS SET BEFORE THE RING, not after it. A seat that reads while
+	// `codex queue` runs brings the count to 0 inside that second; spent()
+	// then clears this mark, and the bell stays free. Set after the ring, the
+	// mark would land on a seat with nothing unread, and nothing would ever
+	// clear it. A ring that failed takes its own mark back.
+	var mark time.Time
+	if holds {
+		mark = b.s.d.Now()
+		b.mu.Lock()
+		b.queuedAt, b.warned = mark, false
+		b.mu.Unlock()
+	}
 	err := b.s.d.Notify.Ring(b.s.d.Endpoint, b.s.address, line, courier)
+	if err != nil && holds {
+		b.mu.Lock()
+		if b.queuedAt.Equal(mark) {
+			b.queuedAt = time.Time{}
+		}
+		b.mu.Unlock()
+	}
 	if errors.Is(err, ErrBusy) || errors.Is(err, ErrHeld) {
 		// A BUSY REFUSAL TYPED NOTHING, so it gets the charge back. The cap
 		// exists to stop the pane being hammered, and a refusal that never
@@ -556,8 +617,12 @@ func (b *bell) counted(n int, result, reason string) {
 	case resultHeld:
 		// A HELD BELL IS NOT A FAILED ONE. It goes to the delivery log and
 		// not to the runtime's log, which is where a broken bell shouts.
-		b.s.log(fmt.Sprintf("bell %s held by the receiver; asking again in %s",
-			b.s.d.Endpoint, heldGap))
+		who := "by the receiver"
+		if h, ok := b.s.d.Notify.(holdsUntilRead); ok && h.HoldsUntilRead() {
+			who = "until the seat reads: one line is queued in its session"
+		}
+		b.s.log(fmt.Sprintf("bell %s held %s; asking again in %s",
+			b.s.d.Endpoint, who, heldGap))
 	default:
 		// A BELL THAT COULD NOT RING SAYS SO, and is never recorded as a wake.
 		b.s.warn(fmt.Sprintf("bell failed %s: %s", b.s.d.Endpoint, reason))
@@ -640,6 +705,7 @@ func (b *bell) again() {
 			b.cut = false
 		}
 		b.mu.Unlock()
+		b.spent()
 		b.endStreak()
 		b.s.log(fmt.Sprintf("bell %s stopped: the queue is empty", b.s.d.Endpoint))
 		return
@@ -649,6 +715,20 @@ func (b *bell) again() {
 	names := b.laterNames(n)
 	b.mu.Unlock()
 	b.try(n, courierName(names), bellFrom(names))
+}
+
+// spent ends a hold: the seat's unread count is 0, so the line queued in its
+// session has done its work, and the next arrival queues a new one.
+func (b *bell) spent() {
+	b.mu.Lock()
+	b.queuedAt, b.warned = time.Time{}, false
+	b.mu.Unlock()
+	// ALWAYS, not only when this process queued the line: a holder that
+	// restarted has no memory of it, and the report must not keep saying a
+	// bell waits.
+	if h, ok := b.s.d.Notify.(holdsUntilRead); ok && h.HoldsUntilRead() {
+		h.Read(b.s.d.Endpoint)
+	}
 }
 
 // laterNames is who a later try may name, or nil when it may name no one.

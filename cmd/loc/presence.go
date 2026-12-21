@@ -649,6 +649,11 @@ func statusEndpoint(w io.Writer, endpoint string) error {
 // anybody runs `loc bells` for it. Without that the seat is registered and
 // attending, and no message wakes it.
 func bellsLine(endpoint string, reg *model.Registration) string {
+	if reg != nil && reg.Agent.Type == mcpserve.ListenerCodex {
+		// A codex seat's fifth fact: which codex rings it, whether a bell is
+		// queued in its session and not read yet, and the last failure.
+		return mcpserve.CodexStatusLine(endpoint, time.Now())
+	}
 	if reg == nil || reg.Agent.Type != mcpserve.ListenerBells {
 		return ""
 	}
@@ -853,6 +858,11 @@ func seatLines(w io.Writer, pr provider.Presence) error {
 		// nothing about the other.
 		if s, ok := bells[e]; ok {
 			state += ", " + s.words()
+		}
+		// A CODEX BELL THAT WAITED TOO LONG IS SAID HERE, where people look,
+		// and not only in the seat's delivery log (#267).
+		if w := mcpserve.CodexStale(e, time.Now()); w != "" {
+			state += ", " + w
 		}
 		if _, err := fmt.Fprintf(w, "%s: %s\n", e, state); err != nil {
 			return err

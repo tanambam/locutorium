@@ -43,7 +43,7 @@ type Notifier interface {
 	Ring(endpoint, address, bell, courier string) error
 }
 
-// The six listener types. A deployment sets one of these in
+// The seven listener types. A deployment sets one of these in
 // LOC_LISTENER_TYPE, and `subscribe` refuses anything else.
 const (
 	ListenerTmux    = "tmux"
@@ -51,11 +51,12 @@ const (
 	ListenerClaude  = "claude"
 	ListenerWebhook = "webhook"
 	ListenerBells   = "bells"
+	ListenerCodex   = "codex"
 	ListenerNone    = "none"
 )
 
 // ListenerTypes is the closed set, in the order a refusal names them.
-var ListenerTypes = []string{ListenerTmux, ListenerHerdr, ListenerClaude, ListenerWebhook, ListenerBells, ListenerNone}
+var ListenerTypes = []string{ListenerTmux, ListenerHerdr, ListenerClaude, ListenerWebhook, ListenerBells, ListenerCodex, ListenerNone}
 
 // ValidListenerType reports whether a registered type has a notifier behind
 // it. A type with no notifier is refused at `subscribe`, because a seat
@@ -75,7 +76,7 @@ func ValidListenerType(t string) error {
 // registered with an address its bell must refuse would read as reachable and
 // every ring would fail.
 //
-// ONLY THE WEBHOOK AND HERDR TYPES HAVE A RULE. A pane target and a pane id
+// ONLY THE WEBHOOK, HERDR AND CODEX TYPES HAVE A RULE. A pane target and a pane id
 // are opaque to this binary until tmux or the runtime reads them, so the tmux
 // and claude types accept any address here and their notifiers refuse an
 // empty one at the ring.
@@ -86,6 +87,8 @@ func ValidListenerAddress(listenerType, address string) error {
 		return err
 	case ListenerHerdr:
 		return validHerdrAddress(address)
+	case ListenerCodex:
+		return validCodexAddress(address)
 	}
 	return nil
 }
@@ -175,6 +178,8 @@ func newNotifier(listenerType string, log func(string), now func() time.Time) (N
 		return newWebhookNotifier(log), nil
 	case ListenerBells:
 		return &bellsNotifier{log: log}, nil
+	case ListenerCodex:
+		return &codexNotifier{log: log}, nil
 	default:
 		return silentNotifier{}, nil
 	}
