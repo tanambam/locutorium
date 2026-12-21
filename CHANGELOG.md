@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.22](https://github.com/tanambam/locutorium/compare/v0.0.21...v0.0.22) (2026-12-20)
+
+
+### Features
+
+* a bell that types nothing, for agents a background command can wake ([#265](https://github.com/tanambam/locutorium/issues/265)) ([ff18c7e](https://github.com/tanambam/locutorium/commit/ff18c7e3e6a4248af9e7e6c61ef287c739605d4a))
+
 ## [0.0.21](https://github.com/tanambam/locutorium/compare/v0.0.20...v0.0.21) (2026-12-20)
 
 
