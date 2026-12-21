@@ -188,8 +188,9 @@ type bell struct {
 
 // holdsUntilRead is a notifier whose every ring is one more turn for the
 // agent: the codex listener (#267). Three lines queued during one busy turn
-// ran as three turns, so the bell holds after one line until the seat's
-// unread count reaches 0, and tells the notifier when it has.
+// ran as three turns, so the bell holds after one line until the seat reads
+// through this server (server.read, #272), or a retry finds its unread count
+// at 0, and tells the notifier when it has.
 //
 // THE HOLD NEVER EXPIRES ON A TIMER. A review turn can run for half an hour
 // with the line still queued and mail unread, and a second line then is the
@@ -216,6 +217,7 @@ func (s *server) startBell() func() {
 		afterFunc: time.AfterFunc,
 	}
 	s.b = b
+	s.held.Store(b)
 
 	// The socket opens before the first ring and closes after the last.
 	// Without it the seat still holds its mail, as it does when the medium
@@ -717,8 +719,8 @@ func (b *bell) again() {
 	b.try(n, courierName(names), bellFrom(names))
 }
 
-// spent ends a hold: the seat's unread count is 0, so the line queued in its
-// session has done its work, and the next arrival queues a new one.
+// spent ends a hold: the seat has read, or its unread count is 0, so the line
+// queued in its session has done its work, and the next arrival queues a new one.
 func (b *bell) spent() {
 	b.mu.Lock()
 	b.queuedAt, b.warned = time.Time{}, false

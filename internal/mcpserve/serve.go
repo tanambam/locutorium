@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -251,6 +252,9 @@ func Serve(ctx context.Context, d Deps, t mcp.Transport) error {
 type server struct {
 	d Deps
 	b *bell
+	// held is b for the tools. The bell is made after the server already
+	// answers tool calls, so a tool reads it through this pointer, never b.
+	held atomic.Pointer[bell]
 	// address is where this seat is reached, the deployment's own
 	// LOC_LISTENER_ADDRESS. The notifier is handed it on every ring.
 	address string
