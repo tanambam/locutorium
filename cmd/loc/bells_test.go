@@ -44,8 +44,10 @@ func TestBells_ASendPrintsALineAndTheAgentsEndEndsIt(t *testing.T) {
 		}
 		return out.String()
 	}
-	if got := status(); !strings.Contains(got, "bells:      no (") {
-		t.Errorf("nobody listens, and status says:\n%s", got)
+	// THE SOCKET OPENS A MOMENT AFTER THE SEAT IS REGISTERED (#270), and a
+	// status in that gap says `unknown`. Wait for it to answer.
+	if !waitFor(5*time.Second, func() bool { return strings.Contains(status(), "bells:      no (") }) {
+		t.Errorf("nobody listens, and status says:\n%s", status())
 	}
 
 	printed := filepath.Join(home, "printed")
@@ -65,6 +67,12 @@ func TestBells_ASendPrintsALineAndTheAgentsEndEndsIt(t *testing.T) {
 	t.Cleanup(func() { _ = bells.Process.Kill() })
 	if !waitFor(5*time.Second, func() bool { return strings.Contains(status(), "bells:      yes (") }) {
 		t.Fatalf("loc bells runs, and status says:\n%s\nit printed %q", status(), said())
+	}
+	// THE BACKLOG IS COUNTED WHEN loc bells JOINS (#270). Mail that lands
+	// before that count rings blind, with no name, so the message is sent
+	// only once the delivery log says the join is complete.
+	if !waitFor(5*time.Second, func() bool { return strings.Contains(deliveryLog(t, home, e1), "'loc bells' is listening") }) {
+		t.Fatalf("the join was never logged; the delivery log says:\n%s", deliveryLog(t, home, e1))
 	}
 
 	mailTo(t, p, "are you there")
