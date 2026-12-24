@@ -840,8 +840,9 @@ reaches it there.
 - **Finding the UUID:** the session's file name under `~/.codex/sessions/` ends with it, and
   `codex resume` lists sessions.
 
-The `claude` notifier spawns at most one courier per seat per 30 seconds. A ring inside that window
-is dropped and logged `rate-limited`. Nothing is lost, because the queue holds the message.
+The `claude` notifier spawns at most one courier per seat per 30 seconds. During that window the
+log records a skip. It uses neither a try nor the breaker's budget. The ordinary retry can still
+ring as long as the seat has unread mail.
 
 **The `webhook` notifier** sends one `POST` to the address. The body is JSON, and it is the same for
 every bell:

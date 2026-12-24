@@ -925,6 +925,9 @@ func (s bellState) words() string {
 	if !s.stopped && s.result == "held" {
 		return fmt.Sprintf("mail unread, held by the seat's receiver since %s", s.heldSince)
 	}
+	if !s.stopped && s.result == "skipped" {
+		return fmt.Sprintf("mail unread, bell %s at %s, retry pending", s.lastWords(), s.ts)
+	}
 	if !s.stopped {
 		return fmt.Sprintf("mail unread, bell tried %d of %d, last %s at %s",
 			s.try, s.of, s.lastWords(), s.ts)

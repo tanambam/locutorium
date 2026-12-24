@@ -544,3 +544,16 @@ func TestStatusShowsAFailedTryAfterAHeldOne(t *testing.T) {
 		t.Errorf("row = %q\nwant  %q", got, want)
 	}
 }
+
+func TestStatusShowsASkippedBellAsPending(t *testing.T) {
+	d := newPresenceDeployment(t)
+	wholeSeat(t, d, "workshop.scribe")
+	seedDayLog(t, d, "2026-01-15",
+		bellTryLine("workshop.scribe", "2026-01-15T22:47:36Z", 1, 3, "skipped", "courier rate-limited"))
+
+	want := "workshop.scribe: row ok, queue ok, mail unread, " +
+		"bell skipped (courier rate-limited) at 2026-01-15T22:47:36Z, retry pending"
+	if got := seatRow(t, d, "workshop.scribe"); got != want {
+		t.Errorf("row = %q\nwant  %q", got, want)
+	}
+}

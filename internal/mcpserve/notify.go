@@ -141,6 +141,9 @@ func (h heldAnswer) Unwrap() error { return h.err }
 
 func (heldAnswer) Is(target error) bool { return target == ErrHeld }
 
+// errCourierSkipped means the cooldown prevented the courier from starting.
+var errCourierSkipped = errors.New("courier rate-limited")
+
 // courierWindow is the rate limit under the claude notifier: at most one
 // courier spawn per seat per this long (R35c). A courier is a whole Claude
 // session, so a queue that fills quickly would otherwise spawn one session per
@@ -317,7 +320,7 @@ func (n *courierNotifier) Ring(endpoint, address, bell, courier string) error {
 	}
 	if !n.take(endpoint) {
 		n.log(fmt.Sprintf("nudge %s rate-limited", endpoint))
-		return nil
+		return errCourierSkipped
 	}
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {

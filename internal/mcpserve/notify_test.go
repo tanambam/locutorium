@@ -632,9 +632,10 @@ func TestNotify_ClaudeSpawnsAtMostOneCourierPerSeatPerWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ {
-		if err := n.Ring("workshop.scribe", "%42", "🔔 1 new → read", ""); err != nil {
-			t.Fatalf("ring %d failed: %v", i+1, err)
+	for i, want := range []string{"rang", "skipped", "skipped"} {
+		result, _ := outcome(n.Ring("workshop.scribe", "%42", "🔔 1 new → read", ""))
+		if result != want {
+			t.Errorf("ring %d recorded as %s, want %s", i+1, result, want)
 		}
 	}
 	b, _ := os.ReadFile(rec)
