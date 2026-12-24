@@ -1034,3 +1034,38 @@ func TestWebhook_OnlyTheExactHeldAnswerIsHeld(t *testing.T) {
 		})
 	}
 }
+
+func TestNotify_ClaudeRingsANameOnlySession(t *testing.T) {
+	listing := strings.NewReplacer(
+		"  ·  tmux workshop:@2.%42", "",
+		"  ·  tmux workshop:@0.%4", "",
+	).Replace(courierListing)
+	for _, name := range []string{"scribe", "workshop.scribe"} {
+		t.Run(name, func(t *testing.T) {
+			stream := courierStream([]string{
+				strings.Replace(listing, "scribe [57c49f]", name+" [57c49f]", 1),
+				fmt.Sprintf(courierCall, name+" [57c49f]"), courierOK, courierDone,
+			})
+			rec := fakeClaudeSays(t, 0, stream)
+			r := &recorder{}
+			n, err := newNotifier(ListenerClaude, r.log, time.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := n.Ring("workshop.scribe", name, "🔔 1 new → read", ""); err != nil {
+				t.Fatalf("a confirmed send to the named session failed: %v", err)
+			}
+			args, err := os.ReadFile(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(args); !strings.Contains(got, fmt.Sprintf("session whose name is %q", name)) ||
+				strings.Contains(got, "tmux pane id") {
+				t.Errorf("the courier did not ask for the exact name in the name-only listing: %s", got)
+			}
+			if !strings.Contains(r.joined(), " rang") {
+				t.Errorf("the delivery log did not confirm the ring: %s", r.joined())
+			}
+		})
+	}
+}

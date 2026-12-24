@@ -298,14 +298,16 @@ type courierNotifier struct {
 	last map[string]time.Time
 }
 
-// courierPrompt is the fixed text, carried from the deployment's nudge hook.
-// It names a pane token and the bell and nothing else: a courier that was
-// given the message body once reasoned about it and acted on its own judgment,
-// so there is nothing here to reason about.
-const courierPrompt = "You are a one-shot wake courier. Call ListAgents. " +
-	"Find the live session whose tmux pane id is '%s'. " +
-	"Use SendMessage to send that session exactly this message: '[LOC] %s — run /read-loc now.'. " +
-	"Send to no other session. If no session matches, do nothing. Then stop."
+// The prompt carries only the address and the bell.
+// Keep named sessions distinct from tmux addresses, as courierOutcome does.
+const (
+	courierStart = "You are a one-shot wake courier. Call ListAgents. "
+	courierSend  = "Use SendMessage to send that session exactly this message: '[LOC] %s — run /read-loc now.'. " +
+		"Send to no other session. If no session matches, do nothing. Then stop."
+	courierPrompt      = courierStart + "Find the live session whose tmux pane id is '%s'. " + courierSend
+	namedCourierPrompt = courierStart + "Find the live session whose name is %q. " +
+		"Match the name exactly, before any session id in brackets. " + courierSend
+)
 
 // Ring spawns the courier, at most once per seat per courierWindow.
 //
@@ -354,7 +356,11 @@ func (n *courierNotifier) Ring(endpoint, address, bell, courier string) error {
 	// server the seat and the account configure, this one among them, to make
 	// two calls that are built into the runtime. With the flag and no
 	// --mcp-config there are none.
-	args = append(args, "-p", fmt.Sprintf(courierPrompt, address, bell),
+	prompt := courierPrompt
+	if !paneID.MatchString(address) && !paneTarget(address) {
+		prompt = namedCourierPrompt
+	}
+	args = append(args, "-p", fmt.Sprintf(prompt, address, bell),
 		"--model", courierModel(),
 		"--strict-mcp-config",
 		"--allowedTools", "ListAgents,SendMessage",
