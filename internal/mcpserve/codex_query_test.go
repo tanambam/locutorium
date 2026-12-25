@@ -122,6 +122,47 @@ func TestCodexQuestionsPageAndDiscardPrivateText(t *testing.T) {
 	}
 }
 
+func TestCodexFolderSelectsOnlyOneOpenRoot(t *testing.T) {
+	folder := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(folder, alias); err != nil {
+		t.Fatal(err)
+	}
+	replies := map[string]map[string]any{
+		codexSeatUUID: {"id": codexSeatUUID, "cwd": folder, "status": map[string]string{"type": "idle"}, "ephemeral": false, "source": "cli"},
+		codexOtherUUID: {"id": codexOtherUUID, "cwd": alias, "status": map[string]string{"type": "idle"},
+			"ephemeral": false, "source": map[string]any{"subAgent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": codexSeatUUID}}}},
+	}
+	q := codexQueries{call: func(method string, params any, out any) error {
+		switch method {
+		case "thread/loaded/list":
+			return json.Unmarshal([]byte(`{"data":["`+codexSeatUUID+`","`+codexOtherUUID+`"]}`), out)
+		case "thread/read":
+			id := params.(map[string]any)["threadId"].(string)
+			data, err := json.Marshal(map[string]any{"thread": replies[id]})
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal(data, out)
+		default:
+			t.Fatalf("unexpected method %q", method)
+			return nil
+		}
+	}}
+	if id, err := q.folderThread(alias); err != nil || id != codexSeatUUID {
+		t.Fatalf("symlink and child: %q, %v", id, err)
+	}
+	replies[codexOtherUUID]["source"] = "cli"
+	if _, err := q.folderThread(folder); err == nil || !strings.Contains(err.Error(), codexOtherUUID) {
+		t.Fatalf("two open root sessions: %v", err)
+	}
+	replies[codexOtherUUID]["ephemeral"] = true
+	replies[codexSeatUUID]["status"] = map[string]string{"type": "notLoaded"}
+	if _, err := q.folderThread(folder); err == nil || !strings.Contains(err.Error(), "no open") {
+		t.Fatalf("only ephemeral or unloaded sessions: %v", err)
+	}
+}
+
 func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()

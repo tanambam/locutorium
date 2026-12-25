@@ -43,6 +43,8 @@ import (
 // After the last try the bell gives up and does nothing more for that streak.
 // A new arrival rings at once and starts a fresh count. A streak also ends,
 // silently, the moment the unread count is 0.
+// Codex continues checking while mail waits. A recheck can establish that
+// no open conversation received the line, or that a finished turn used it.
 //
 // A HELD BELL (#228). A webhook receiver may answer that it has
 // the bell and will deliver it when it is safe. That try is written down as
@@ -119,6 +121,7 @@ type bell struct {
 	// would be testing the machine's scheduler instead.
 	afterFunc func(time.Duration, func()) *time.Timer
 
+	tryMu   sync.Mutex // serializes a new arrival and the recheck of an earlier line
 	mu      sync.Mutex
 	pending int
 	timer   *time.Timer
@@ -133,6 +136,7 @@ type bell struct {
 	// answered is a different fact from a bell that never rang, and a reader
 	// who cannot tell them apart reads the first as the second.
 	tryTimer *time.Timer
+	tryID    uint64
 	tries    int
 	rangs    int
 
@@ -186,6 +190,10 @@ type bell struct {
 	queuedAt time.Time
 	warned   bool
 	holdWarn time.Duration
+
+	codexRings      int
+	lastCodexResult string
+	lastCodexReason string
 }
 
 // holdsUntilRead is a notifier whose every ring is one more turn for the
@@ -194,13 +202,15 @@ type bell struct {
 // through this server (server.read, #272), or a retry finds its unread count
 // at 0, and tells the notifier when it has.
 //
-// THE HOLD NEVER EXPIRES ON A TIMER. A review turn can run for half an hour
-// with the line still queued and mail unread, and a second line then is the
-// pile-up this exists to stop. A line lost with its session is shown instead:
-// one warning in the delivery log, and the age in `loc status`.
+// Elapsed time alone never releases the hold. A Codex recheck needs evidence
+// that the loaded conversation or the queued line is gone.
 type holdsUntilRead interface {
 	HoldsUntilRead() bool
 	Read(endpoint string)
+}
+
+type rechecksCodex interface {
+	recheckCodex() codexHoldDecision
 }
 
 // startBell begins listening and returns the function that stops it. A medium
@@ -422,6 +432,10 @@ func (b *bell) heard() {
 // and any waiting try is cancelled, so this ring is try 1 whatever an earlier
 // streak had reached — including a streak that had given up.
 func (b *bell) fire() {
+	if _, ok := b.s.d.Notify.(rechecksCodex); ok {
+		b.tryMu.Lock()
+		defer b.tryMu.Unlock()
+	}
 	b.mu.Lock()
 	n := b.pending
 	b.pending = 0
@@ -448,7 +462,7 @@ func (b *bell) fire() {
 	if stopped || n <= 0 {
 		return
 	}
-	b.try(n, courierName(senders), bellFrom(senders))
+	b.try(n, courierName(senders), bellFrom(senders), true)
 }
 
 // ring hands the notifier one line for n, and reports what came back: nil
@@ -456,7 +470,7 @@ func (b *bell) fire() {
 // error wrapping ErrBusy means the seat is busy, an error wrapping ErrHeld
 // means the receiver holds the bell for later, errCourierSkipped means the
 // courier did not start, and anything else means the bell is broken. Called with the lock free.
-func (b *bell) ring(n int, courier, from string) error {
+func (b *bell) ring(n int, courier, from string, fresh bool) error {
 	b.mu.Lock()
 	if b.stopped {
 		b.mu.Unlock()
@@ -465,6 +479,34 @@ func (b *bell) ring(n int, courier, from string) error {
 	now := b.s.d.Now()
 	holder, holds := b.s.d.Notify.(holdsUntilRead)
 	holds = holds && holder.HoldsUntilRead()
+	if holds && !b.queuedAt.IsZero() {
+		if checker, ok := b.s.d.Notify.(rechecksCodex); ok {
+			mark := b.queuedAt
+			b.mu.Unlock()
+			decision := checker.recheckCodex()
+			b.mu.Lock()
+			if b.stopped {
+				b.mu.Unlock()
+				return errSuppressed
+			}
+			if !b.queuedAt.Equal(mark) {
+				b.mu.Unlock()
+				return heldAnswer{errors.New("the seat read while checking its Codex bell")}
+			}
+			interval := b.heldGap
+			if b.codexRings > 1 {
+				interval = max(interval, 30*time.Minute)
+			}
+			switch {
+			case decision == codexFindAgain, decision == codexLineSpent && (fresh || now.Sub(mark) >= interval):
+				b.queuedAt, b.warned = time.Time{}, false
+				holder.Read(b.s.d.Endpoint)
+			case decision == codexLineSpent:
+				b.mu.Unlock()
+				return heldAnswer{errors.New("the Codex line was used; waiting before another reminder")}
+			}
+		}
+	}
 	if holds && !b.queuedAt.IsZero() {
 		// ONE LINE PER UNREAD SPELL. The line already queued will make the
 		// agent read everything, this mail included. The try is held: it
@@ -476,7 +518,7 @@ func (b *bell) ring(n int, courier, from string) error {
 		}
 		b.mu.Unlock()
 		if warn {
-			b.s.warn(fmt.Sprintf("bell %s: the line queued %s ago is still not read; if the session is gone or its daemon restarted, the seat has no bell until it reads",
+			b.s.warn(fmt.Sprintf("bell %s: the line queued %s ago is still not read; check whether the session is alive",
 				b.s.d.Endpoint, age.Round(time.Minute)))
 		}
 		return heldAnswer{fmt.Errorf("a bell is queued in the agent's session, not read yet")}
@@ -530,6 +572,16 @@ func (b *bell) ring(n int, courier, from string) error {
 		}
 		b.mu.Unlock()
 	}
+	if err == nil && holds {
+		b.mu.Lock()
+		if b.queuedAt.Equal(mark) {
+			if fresh {
+				b.codexRings = 0
+			}
+			b.codexRings++
+		}
+		b.mu.Unlock()
+	}
 	if errors.Is(err, ErrBusy) || errors.Is(err, ErrHeld) || errors.Is(err, errCourierSkipped) {
 		// A BUSY REFUSAL TYPED NOTHING, so it gets the charge back. The cap
 		// exists to stop the pane being hammered, and a refusal that never
@@ -549,8 +601,8 @@ func (b *bell) ring(n int, courier, from string) error {
 }
 
 // try makes ONE TRY: it rings, and it hands the outcome to counted.
-func (b *bell) try(n int, courier, from string) {
-	result, reason := outcome(b.ring(n, courier, from))
+func (b *bell) try(n int, courier, from string, fresh bool) {
+	result, reason := outcome(b.ring(n, courier, from, fresh))
 	b.counted(n, result, reason)
 }
 
@@ -589,7 +641,8 @@ func (b *bell) counted(n int, result, reason string) {
 	}
 	held := result == resultHeld
 	deferred := held || result == resultSkipped
-	if !deferred {
+	_, codexRecheck := b.s.d.Notify.(rechecksCodex)
+	if !deferred && (!codexRecheck || b.tries < b.maxTries) {
 		b.tries++
 	}
 	if result == resultRang {
@@ -599,15 +652,26 @@ func (b *bell) counted(n int, result, reason string) {
 	if deferred {
 		try = b.tries + 1
 	}
-	final := !deferred && try >= of
+	final := !codexRecheck && !deferred && try >= of
 	gap := b.gap
-	if held {
+	if held || codexRecheck {
 		gap = b.heldGap
 	}
+	unchanged := false
+	if codexRecheck {
+		try = min(try, of)
+		unchanged = result != resultRang && b.lastCodexResult == result && b.lastCodexReason == reason
+		b.lastCodexResult, b.lastCodexReason = result, reason
+	}
 	if !final {
-		b.tryTimer = b.afterFunc(gap, b.again)
+		b.tryID++
+		id := b.tryID
+		b.tryTimer = b.afterFunc(gap, func() { b.again(id) })
 	}
 	b.mu.Unlock()
+	if unchanged {
+		return
+	}
 
 	// It carries no uid. The watch reports an arrival and Unread reports a
 	// count, so the server knows that mail is waiting and never which message
@@ -676,14 +740,20 @@ func outcome(err error) (result, reason string) {
 // the last try, and a bell that rang for a number it remembered would wake a
 // seat for an empty queue. AN EMPTY QUEUE ENDS THE STREAK SILENTLY: the mail
 // is read, so there is nothing to give up on and no line to write.
-func (b *bell) again() {
+func (b *bell) again(id uint64) {
+	_, codexRecheck := b.s.d.Notify.(rechecksCodex)
+	if codexRecheck {
+		b.tryMu.Lock()
+		defer b.tryMu.Unlock()
+	}
 	b.mu.Lock()
-	b.tryTimer = nil
-	stopped := b.stopped
-	b.mu.Unlock()
-	if stopped {
+	if b.stopped || (codexRecheck && b.tryID != id) {
+		b.mu.Unlock()
 		return
 	}
+	b.tryTimer = nil
+	b.tryID++
+	b.mu.Unlock()
 
 	if b.s.d.Unread == nil {
 		// A medium that cannot be asked cannot say the mail is unread, and the
@@ -723,7 +793,7 @@ func (b *bell) again() {
 	b.mu.Lock()
 	names := b.laterNames(n)
 	b.mu.Unlock()
-	b.try(n, courierName(names), bellFrom(names))
+	b.try(n, courierName(names), bellFrom(names), false)
 }
 
 // spent ends a hold: the seat has read, or its unread count is 0, so the line
@@ -731,6 +801,7 @@ func (b *bell) again() {
 func (b *bell) spent() {
 	b.mu.Lock()
 	b.queuedAt, b.warned = time.Time{}, false
+	b.codexRings = 0
 	b.mu.Unlock()
 	// ALWAYS, not only when this process queued the line: a holder that
 	// restarted has no memory of it, and the report must not keep saying a
@@ -795,12 +866,14 @@ func (b *bell) endStreak() {
 // clearStreak cancels a waiting try and forgets the count and the senders.
 // Called under the lock.
 func (b *bell) clearStreak() {
+	b.tryID++
 	if b.tryTimer != nil {
 		b.tryTimer.Stop()
 		b.tryTimer = nil
 	}
 	b.tries = 0
 	b.rangs = 0
+	b.lastCodexResult, b.lastCodexReason = "", ""
 	b.streakSenders = nil
 	b.streakN = 0
 }

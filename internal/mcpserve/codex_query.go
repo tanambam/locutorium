@@ -13,8 +13,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -43,21 +46,114 @@ type codexQueries struct {
 }
 
 func (q codexQueries) loaded() ([]string, error) {
-	return codexPages[string](q, "thread/loaded/list", "")
+	ids, err := codexPages[string](q, "thread/loaded/list", "")
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if !codexUUID.MatchString(id) {
+			return nil, errCodexQuery
+		}
+	}
+	return ids, nil
 }
 
-func (q codexQueries) state(id string) (string, error) {
+type codexThread struct {
+	ID                 string
+	Cwd                string
+	ParentThreadID     string
+	AttachedToThreadID string
+	Ephemeral          *bool
+	Source             json.RawMessage
+	Status             struct{ Type string }
+}
+
+func (q codexQueries) thread(id string) (codexThread, error) {
 	var reply struct {
-		Thread struct {
-			ID     string
-			Status struct{ Type string }
-		}
+		Thread codexThread
 	}
 	err := q.call("thread/read", map[string]any{"threadId": id, "includeTurns": false}, &reply)
 	if err != nil || reply.Thread.ID != id || reply.Thread.Status.Type == "" {
-		return "", errCodexQuery
+		return codexThread{}, errCodexQuery
 	}
-	return reply.Thread.Status.Type, nil
+	return reply.Thread, nil
+}
+
+func (q codexQueries) state(id string) (string, error) {
+	thread, err := q.thread(id)
+	return thread.Status.Type, err
+}
+
+func (q codexQueries) folderThread(folder string) (string, error) {
+	canonical, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve Codex listener folder %q", folder)
+	}
+	ids, err := q.loaded()
+	if err != nil {
+		return "", err
+	}
+	var matches []string
+	for _, id := range ids {
+		thread, err := q.thread(id)
+		if err != nil {
+			return "", err
+		}
+		if thread.Status.Type == "notLoaded" || thread.ParentThreadID != "" || thread.AttachedToThreadID != "" {
+			continue
+		}
+		if !filepath.IsAbs(thread.Cwd) {
+			return "", errCodexQuery
+		}
+		cwd, err := filepath.EvalSymlinks(thread.Cwd)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", errCodexQuery
+		}
+		if cwd != canonical {
+			continue
+		}
+		if thread.Ephemeral == nil || len(thread.Source) == 0 {
+			return "", errCodexQuery
+		}
+		if *thread.Ephemeral {
+			continue
+		}
+		if thread.Source[0] == '{' {
+			var source struct {
+				SubAgent json.RawMessage
+				Custom   *string
+			}
+			if err := json.Unmarshal(thread.Source, &source); err != nil {
+				return "", errCodexQuery
+			}
+			if source.SubAgent != nil {
+				continue
+			}
+			if source.Custom == nil {
+				return "", errCodexQuery
+			}
+		} else {
+			var source string
+			if err := json.Unmarshal(thread.Source, &source); err != nil || source == "" {
+				return "", errCodexQuery
+			}
+		}
+		if !slices.Contains(matches, id) {
+			matches = append(matches, id)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("no open Codex conversation in %q; bell not delivered", folder)
+	case 1:
+		return matches[0], nil
+	default:
+		slices.Sort(matches)
+		return "", fmt.Errorf("more than one open Codex conversation in %q: %s", folder, strings.Join(matches, ", "))
+	}
 }
 
 func (q codexQueries) queued(id string) ([]string, error) {
@@ -103,23 +199,33 @@ func codexPages[T any](q codexQueries, method, id string) ([]T, error) {
 }
 
 func codexConversationLoaded(bin, id string) (bool, error) {
+	var open bool
+	err := withCodexQueries(bin, func(q codexQueries) error {
+		ids, err := q.loaded()
+		open = slices.Contains(ids, id)
+		return err
+	})
+	return open, err
+}
+
+func withCodexQueries(bin string, ask func(codexQueries) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "app-server", "proxy")
 	cmd.WaitDelay = time.Second
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return false, errCodexQuery
+		return errCodexQuery
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		in.Close()
-		return false, errCodexQuery
+		return errCodexQuery
 	}
 	if err := cmd.Start(); err != nil {
 		in.Close()
 		out.Close()
-		return false, errCodexQuery
+		return errCodexQuery
 	}
 	defer func() {
 		in.Close()
@@ -136,18 +242,9 @@ func codexConversationLoaded(bin, id string) (bool, error) {
 	defer stop()
 	peer := codexProxy{in: in, out: bufio.NewReader(out)}
 	if err := peer.initialize(); err != nil {
-		return false, errCodexQuery
+		return errCodexQuery
 	}
-	ids, err := (codexQueries{call: peer.call}).loaded()
-	if err != nil {
-		return false, errCodexQuery
-	}
-	for _, found := range ids {
-		if !codexUUID.MatchString(found) {
-			return false, errCodexQuery
-		}
-	}
-	return slices.Contains(ids, id), nil
+	return ask(codexQueries{call: peer.call})
 }
 
 // The Codex proxy passes WebSocket frames over its own stdin and stdout. It
