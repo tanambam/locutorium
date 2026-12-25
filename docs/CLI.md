@@ -828,8 +828,10 @@ reaches it there.
   no other end and no time limit: a turn can run for half an hour. A
   line that waits longer than `codex_hold_warn_minutes` is written once to the delivery log and shown by
   `loc status`.
-- **The address is the session's UUID.** A session name is a label any window can set. The notifier also
-  checks that Codex says it queued the line for that UUID, and records `failed` when it names another.
+- **The address is the session's UUID.** The notifier asks Codex whether that conversation is loaded.
+  A closed conversation fails before queueing. If the query is unavailable, the existing UUID route
+  still tries to queue and records that it could not check whether the conversation was open.
+  Codex must acknowledge the same UUID before Locutorium counts the bell as rung.
 - **The line is the bell's own text and nothing else.** A queued line is recorded in the session as a user
   turn. It starts with `[LOC] 🔔`, and any name that is not a plain lowercase name is replaced by a fixed
   line with no names.

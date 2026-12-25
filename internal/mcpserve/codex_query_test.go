@@ -1,0 +1,193 @@
+package mcpserve
+
+import (
+	"bufio"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCodexQueueRecheckTable(t *testing.T) {
+	for _, tc := range []struct {
+		name, state           string
+		loaded, known, queued bool
+		want                  codexHoldDecision
+	}{
+		{"gone", "", false, false, false, codexFindAgain},
+		{"not loaded", "notLoaded", true, false, false, codexFindAgain},
+		{"active", "active", true, true, false, codexKeepHolding},
+		{"idle and queued", "idle", true, true, true, codexKeepHolding},
+		{"idle and spent", "idle", true, true, false, codexLineSpent},
+		{"error and spent", "systemError", true, true, false, codexLineSpent},
+		{"idle and unknown", "idle", true, false, false, codexKeepHolding},
+		{"unrecognized", "next", true, true, false, codexKeepHolding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := decideCodexHold(tc.loaded, tc.state, tc.known, tc.queued); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexFixedAddressChecksLoadedBeforeQueueing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		loaded bool
+		err    error
+	}{
+		{"open", true, nil},
+		{"closed", false, nil},
+		{"unavailable", false, errors.New("private probe detail")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin, rec := fakeCodex(t, 0, queuedFor(codexSeatUUID), "", 0)
+			t.Setenv("LOC_CODEX", bin)
+			n, logged := codexNotifierFor(t)
+			n.loaded = func(_, _ string) (bool, error) { return tc.loaded, tc.err }
+			err := n.Ring(seat, codexSeatUUID, codexBell, "")
+			if !tc.loaded && tc.err == nil {
+				if err == nil || !strings.Contains(err.Error(), "not open") {
+					t.Fatalf("closed thread: %v", err)
+				}
+				if _, err := os.Stat(rec); !os.IsNotExist(err) {
+					t.Fatal("the closed thread was sent a line")
+				}
+				return
+			}
+			if err != nil || argv(t, rec)[0] != "queue" {
+				t.Fatalf("the fixed address did not queue: %v", err)
+			}
+			log := strings.Join(*logged, "\n")
+			if strings.Contains(log, "private probe detail") || strings.Contains(log, "not checked that it is open") != (tc.err != nil) {
+				t.Fatalf("checked status or privacy wrong: %q", log)
+			}
+		})
+	}
+}
+
+func TestCodexQuestionsPageAndDiscardPrivateText(t *testing.T) {
+	var requests []string
+	s := codexQueries{call: func(method string, params any, out any) error {
+		b, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		requests = append(requests, method+" "+string(b))
+		replies := []string{
+			`{"data":["` + codexOtherUUID + `"],"nextCursor":"second"}`,
+			`{"data":["` + codexSeatUUID + `"],"nextCursor":null}`,
+			`{"thread":{"id":"` + codexSeatUUID + `","status":{"type":"idle"},"preview":"PRIVATE_FIXTURE"}}`,
+			`{"data":[{"id":"line-one","text":"PRIVATE_FIXTURE"}],"nextCursor":"more"}`,
+			`{"data":[{"id":"line-two"}]}`,
+		}
+		return json.Unmarshal([]byte(replies[len(requests)-1]), out)
+	}}
+	loaded, err := s.loaded()
+	if err != nil || !sameStrings(loaded, []string{codexOtherUUID, codexSeatUUID}) {
+		t.Fatalf("loaded: %v, %v", loaded, err)
+	}
+	state, err := s.state(codexSeatUUID)
+	if err != nil || state != "idle" {
+		t.Fatalf("state: %v, %v", state, err)
+	}
+	lines, err := s.queued(codexSeatUUID)
+	if err != nil || !sameStrings(lines, []string{"line-one", "line-two"}) {
+		t.Fatalf("queued: %v, %v", lines, err)
+	}
+	if !strings.Contains(requests[1], `"cursor":"second"`) ||
+		!strings.Contains(requests[2], `"includeTurns":false`) ||
+		!strings.Contains(requests[4], `"cursor":"more"`) ||
+		strings.Contains(strings.Join(requests, "\n"), "PRIVATE_FIXTURE") {
+		t.Fatalf("unexpected requests: %v", requests)
+	}
+}
+
+func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = server.SetDeadline(time.Now().Add(3 * time.Second))
+	observed := make(chan []string, 1)
+	go func() {
+		var calls []string
+		defer func() { observed <- calls; server.Close() }()
+		reader := bufio.NewReader(server)
+		req, err := http.ReadRequest(reader)
+		if err != nil {
+			return
+		}
+		input := req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+		accept := sha1.Sum([]byte(input))
+		fmt.Fprintf(server, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(accept[:]))
+		for range 3 {
+			var head [2]byte
+			if _, err := io.ReadFull(reader, head[:]); err != nil || head[0] != 0x81 || head[1]&0x80 == 0 {
+				return
+			}
+			size := int(head[1] & 127)
+			if size == 126 {
+				var extended [2]byte
+				if _, err := io.ReadFull(reader, extended[:]); err != nil {
+					return
+				}
+				size = int(binary.BigEndian.Uint16(extended[:]))
+			} else if size == 127 {
+				return
+			}
+			var mask [4]byte
+			if _, err := io.ReadFull(reader, mask[:]); err != nil {
+				return
+			}
+			message := make([]byte, size)
+			if _, err := io.ReadFull(reader, message); err != nil {
+				return
+			}
+			for i := range message {
+				message[i] ^= mask[i%4]
+			}
+			calls = append(calls, string(message))
+			var call struct {
+				ID     int
+				Method string
+			}
+			if json.Unmarshal(message, &call) != nil {
+				return
+			}
+			if call.Method == "initialized" {
+				continue
+			}
+			body := fmt.Sprintf(`{"id":%d,"result":{"data":[]}}`, call.ID)
+			server.Write(append([]byte{0x81, byte(len(body))}, []byte(body)...))
+		}
+	}()
+	proxy := codexProxy{in: client, out: bufio.NewReader(client)}
+	if err := proxy.initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if err := proxy.call("turn/start", nil, nil); !errors.Is(err, errCodexQuery) {
+		t.Fatalf("write method returned %v", err)
+	}
+	if _, err := (codexQueries{call: proxy.call}).loaded(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`{"id":1,"method":"initialize","params":{"capabilities":{"experimentalApi":true},"clientInfo":{"name":"locutorium","version":"1"}}}`,
+		`{"method":"initialized"}`,
+		`{"id":2,"method":"thread/loaded/list","params":{}}`,
+	}
+	if got := <-observed; !sameStrings(got, want) {
+		t.Fatalf("requests: %v, want %v", got, want)
+	}
+}

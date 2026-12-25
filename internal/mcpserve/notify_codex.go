@@ -43,7 +43,8 @@ import (
 // a queued line runs a full turn with nobody watching. No --resume is passed,
 // so a session the daemon has not loaded is not started by a bell.
 type codexNotifier struct {
-	log func(string)
+	log    func(string)
+	loaded func(binary, id string) (bool, error)
 
 	// timeout bounds one `codex queue`. It answered in under a second in every
 	// measurement; a daemon that does not answer is a broken bell, not a busy one.
@@ -123,6 +124,14 @@ func (n *codexNotifier) Ring(endpoint, address, bell, _ string) error {
 	if err != nil {
 		return n.fail(endpoint, err.Error())
 	}
+	ask := n.loaded
+	if ask == nil {
+		ask = codexConversationLoaded
+	}
+	open, checkErr := ask(bin, address)
+	if checkErr == nil && !open {
+		return n.fail(endpoint, fmt.Sprintf("Codex conversation %s is not open", address))
+	}
 	timeout := n.timeout
 	if timeout <= 0 {
 		timeout = codexQueueTimeout
@@ -157,8 +166,12 @@ func (n *codexNotifier) Ring(endpoint, address, bell, _ string) error {
 	if m[2] != address {
 		return n.fail(endpoint, fmt.Sprintf("codex queued for thread %s, not the seat's %s", m[2], address))
 	}
-	n.log(fmt.Sprintf("nudge %s queued %s in codex thread %s", endpoint, m[1], address))
-	n.record(endpoint, codexState{Binary: bin, Queued: m[1], QueuedAt: time.Now().UTC()})
+	note := ""
+	if checkErr != nil {
+		note = " (rang, not checked that it is open)"
+	}
+	n.log(fmt.Sprintf("nudge %s queued %s in codex thread %s%s", endpoint, m[1], address, note))
+	n.record(endpoint, codexState{Binary: bin, Thread: address, OpenUnchecked: checkErr != nil, Queued: m[1], QueuedAt: time.Now().UTC()})
 	return nil
 }
 
@@ -168,7 +181,7 @@ func (n *codexNotifier) Read(endpoint string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	st, _ := readCodexState(endpoint)
-	st.Queued, st.QueuedAt = "", time.Time{}
+	st.Queued, st.QueuedAt, st.OpenUnchecked = "", time.Time{}, false
 	writeCodexState(endpoint, st)
 }
 
@@ -195,11 +208,13 @@ func (n *codexNotifier) record(endpoint string, st codexState) {
 // bell's memory: the hold lives in the bell, and a restarted holder starts
 // with none.
 type codexState struct {
-	Binary   string    `json:"binary,omitempty"`
-	Queued   string    `json:"queued,omitempty"`
-	QueuedAt time.Time `json:"queued_at,omitempty"`
-	Failure  string    `json:"failure,omitempty"`
-	FailedAt time.Time `json:"failed_at,omitempty"`
+	Thread        string    `json:"thread,omitempty"`
+	OpenUnchecked bool      `json:"open_unchecked,omitempty"`
+	Binary        string    `json:"binary,omitempty"`
+	Queued        string    `json:"queued,omitempty"`
+	QueuedAt      time.Time `json:"queued_at,omitempty"`
+	Failure       string    `json:"failure,omitempty"`
+	FailedAt      time.Time `json:"failed_at,omitempty"`
 }
 
 // CodexStatePath is where a codex seat's report lives.
@@ -278,6 +293,12 @@ func CodexStatusLine(endpoint string, now time.Time) string {
 		}
 	}
 	var parts []string
+	if st.Thread != "" {
+		parts = append(parts, "last thread "+st.Thread)
+	}
+	if st.OpenUnchecked {
+		parts = append(parts, "rang, not checked that it is open")
+	}
 	if st.Queued != "" {
 		parts = append(parts, fmt.Sprintf("bell %s queued %s ago, not read yet", st.Queued, codexAge(st.QueuedAt, now)))
 	} else {
