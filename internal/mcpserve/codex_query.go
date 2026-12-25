@@ -127,6 +127,13 @@ func codexConversationLoaded(bin, id string) (bool, error) {
 		cancel()
 		_ = cmd.Wait()
 	}()
+	// A wrapper's child can inherit stdout after CommandContext kills the
+	// wrapper. Close our pipe ends at the deadline to release blocked I/O.
+	stop := context.AfterFunc(ctx, func() {
+		_ = in.Close()
+		_ = out.Close()
+	})
+	defer stop()
 	peer := codexProxy{in: in, out: bufio.NewReader(out)}
 	if err := peer.initialize(); err != nil {
 		return false, errCodexQuery

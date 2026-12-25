@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,14 @@ func TestCodexFixedAddressChecksLoadedBeforeQueueing(t *testing.T) {
 			}
 			if err != nil || argv(t, rec)[0] != "queue" {
 				t.Fatalf("the fixed address did not queue: %v", err)
+			}
+			report, err := ReadCodexState(seat)
+			if err != nil || report.OpenUnchecked != (tc.err != nil) {
+				t.Fatalf("unchecked queue state: %+v, %v", report, err)
+			}
+			line := CodexStatusLine(seat, time.Now())
+			if strings.Contains(line, "not checked that it is open") != (tc.err != nil) {
+				t.Fatalf("unchecked queue status: %q", line)
 			}
 			log := strings.Join(*logged, "\n")
 			if strings.Contains(log, "private probe detail") || strings.Contains(log, "not checked that it is open") != (tc.err != nil) {
@@ -189,5 +198,28 @@ func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
 	}
 	if got := <-observed; !sameStrings(got, want) {
 		t.Fatalf("requests: %v, want %v", got, want)
+	}
+}
+
+func TestCodexLoadedRejectsMissingData(t *testing.T) {
+	q := codexQueries{call: func(_ string, _ any, out any) error {
+		return json.Unmarshal([]byte(`{"nextCursor":null}`), out)
+	}}
+	if _, err := q.loaded(); !errors.Is(err, errCodexQuery) {
+		t.Fatalf("missing data was accepted: %v", err)
+	}
+}
+
+func TestCodexQueryDeadlineClosesWrapperPipes(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "codex")
+	// The child inherits stdout, so killing only its wrapper does not give
+	// the WebSocket reader EOF.
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 7 &\nwait\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err := codexConversationLoaded(bin, codexSeatUUID)
+	if elapsed := time.Since(start); !errors.Is(err, errCodexQuery) || elapsed > 6*time.Second {
+		t.Fatalf("wrapper held the proxy pipes past their deadline: %v, %v", elapsed, err)
 	}
 }
