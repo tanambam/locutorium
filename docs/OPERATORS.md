@@ -215,9 +215,10 @@ A `sent` line with no `read` line under the same `uid` is a message nobody has c
 ```
 
 `bell-try` is ONE TRY of the seat's bell. `try` and `of` place it in its streak, and `result` is one
-of `rang`, `refused`, `suppressed`, `failed` and `held`. A try that rang carries no `reason`. The
-result is written down and it changes no count, except `held`: a held try uses none of the streak's
-tries, and its `try` is the number of the try it stands in for.
+of `rang`, `refused`, `suppressed`, `failed`, `held` and `skipped`. A try that rang carries no
+`reason`. A receiver can hold a bell, and a courier can skip a bell during its rate limit. Both
+leave the try available and preserve the breaker budget. A skipped bell waits for the ordinary
+retry interval. The recorded `try` is the number that will be used again.
 
 `bell-gave-up` closes a streak that used all its tries. `rang` is how many of them reached the
 pane, and it is written even when it is 0. `last` is the final try's result. A bell that rang and

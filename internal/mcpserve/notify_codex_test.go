@@ -191,18 +191,45 @@ func TestCodex_NoCodexIsAFailedBell(t *testing.T) {
 	}
 }
 
-// ONLY A UUID ADDRESSES A SESSION (R1). A name is a label any window can set.
-func TestCodex_TheAddressIsTheSessionsUUID(t *testing.T) {
-	if err := ValidListenerAddress(ListenerCodex, codexSeatUUID); err != nil {
-		t.Errorf("a session UUID was refused: %v", err)
+func TestCodex_AddressesUseAUUIDOrAbsoluteFolder(t *testing.T) {
+	for _, a := range []string{codexSeatUUID, "folder:/private/tmp/codex test"} {
+		if err := ValidListenerAddress(ListenerCodex, a); err != nil {
+			t.Errorf("address %q was refused: %v", a, err)
+		}
 	}
 	for _, a := range []string{
 		"", "assayer", "loc-bell-scratch", strings.ToUpper(codexSeatUUID),
-		"{" + codexSeatUUID + "}", "-x", codexSeatUUID + "\n", codexSeatUUID + " ",
+		"{" + codexSeatUUID + "}", "-x", codexSeatUUID + "\n", codexSeatUUID + " ", "folder:", "folder:relative",
 	} {
 		if err := ValidListenerAddress(ListenerCodex, a); err == nil {
-			t.Errorf("the address %q was accepted; only a lowercase UUID may be", a)
+			t.Errorf("the address %q was accepted; want a canonical UUID or absolute folder", a)
 		}
+	}
+}
+
+func TestCodex_FolderUsesOnlyTheResolvedThread(t *testing.T) {
+	bin, rec := fakeCodex(t, 0, queuedFor(codexOtherUUID), "", 0)
+	t.Setenv("LOC_CODEX", bin)
+	n, _ := codexNotifierFor(t)
+	folder := t.TempDir()
+	n.folder = func(binary, gotFolder string) (string, error) {
+		if binary != bin || gotFolder != folder {
+			t.Fatalf("looked up %q, %q; want %q, %q", binary, gotFolder, bin, folder)
+		}
+		return "", errCodexQuery
+	}
+	if err := n.Ring(seat, "folder:"+folder, codexBell, ""); err == nil {
+		t.Fatal("failed folder resolution was treated as a ring")
+	}
+	if _, err := os.Stat(rec); !os.IsNotExist(err) {
+		t.Fatalf("Codex queue ran after failed folder resolution: %v", err)
+	}
+	n.folder = func(_, _ string) (string, error) { return codexOtherUUID, nil }
+	if err := n.Ring(seat, "folder:"+folder, codexBell, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := argv(t, rec); !sameStrings(got, []string{"queue", "--thread", codexOtherUUID, "--message", "[LOC] " + codexBell}) {
+		t.Fatalf("folder resolved to the wrong queue arguments: %q", got)
 	}
 }
 

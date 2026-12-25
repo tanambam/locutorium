@@ -1279,3 +1279,47 @@ func TestBell_TheWatchReportsALossToTheBell(t *testing.T) {
 		t.Error("the watch reported a loss and the bell did not hear it")
 	}
 }
+
+func TestBell_CourierRateLimitPreservesChargeAndRetry(t *testing.T) {
+	dir := home(t, "provider = none\n")
+	fakeClaude(t, 0)
+	now := bellRecordClock
+	clock := func() time.Time { return now }
+	b, sch, stderr := retryBell(t, &fake{unread: 2}, clock)
+	b.perMin, b.perHour, b.maxTries = 1, 1, 1
+	b.s.address = "%42"
+	n, err := newNotifier(ListenerClaude, b.s.log, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.s.d.Notify = n
+	if err := n.Ring(b.s.d.Endpoint, b.s.address, "count", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	b.arrived("")
+	b.fire()
+	if got := results(t, dir); !sameStrings(got, []string{"1/1 skipped"}) {
+		t.Errorf("rate-limited bell: %v, want one skip", got)
+	}
+	if b.minuteN != 0 || b.hourN != 0 || b.tries != 0 || b.rangs != 0 {
+		t.Errorf("the skip charged the breaker or spent a try: minute=%d hour=%d tries=%d rang=%d",
+			b.minuteN, b.hourN, b.tries, b.rangs)
+	}
+	if strings.Contains(stderr.String(), "bell failed") || !strings.Contains(delivery(t, dir), "skipped") {
+		t.Error("the skip should be recorded without a failure warning")
+	}
+	if got := sch.delays(); len(got) != 1 || got[0] != testGap || !tryArmed(b) {
+		t.Fatalf("scheduled %v, want the ordinary retry at %v", got, testGap)
+	}
+
+	now = now.Add(courierWindow)
+	sch.run(t, 0)
+	want := []string{"1/1 skipped", "1/1 rang", "gave-up/1 rang=1 last=rang"}
+	if got := results(t, dir); !sameStrings(got, want) {
+		t.Errorf("the retry after the limit lifted: %v, want %v", got, want)
+	}
+	if b.hourN != 1 {
+		t.Errorf("the breaker charged %d rings, want 1", b.hourN)
+	}
+}

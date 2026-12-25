@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +30,8 @@ import (
 // IS TYPED into the session's input box, so unsent text there stays as it was
 // (measured on Codex CLI 0.179.0, issue #267).
 //
-// EVERY QUEUED LINE IS ONE TURN. Three lines queued during one busy turn ran
-// as three more turns, one after another. So this notifier says it holds the
-// bell until the seat reads (holdsUntilRead), and the bell queues one line per
-// unread spell instead of one per try.
+// Every queued line can start a turn. The bell rechecks the existing line
+// before queueing another, and holds while the line is queued or Codex is active.
 //
 // A QUEUED LINE IS RECORDED AS A USER TURN, the same as typed text. So the
 // line is the bell's own fixed text and nothing else: it must match codexLine,
@@ -43,13 +42,19 @@ import (
 // a queued line runs a full turn with nobody watching. No --resume is passed,
 // so a session the daemon has not loaded is not started by a bell.
 type codexNotifier struct {
-	log func(string)
+	log    func(string)
+	loaded func(binary, id string) (bool, error)
+	folder func(binary, folder string) (string, error)
+	query  func(string, func(codexQueries) error) error
 
 	// timeout bounds one `codex queue`. It answered in under a second in every
 	// measurement; a daemon that does not answer is a broken bell, not a busy one.
 	timeout time.Duration
 
-	mu sync.Mutex
+	mu          sync.Mutex
+	pending     codexState
+	revision    uint64
+	lastFailure string
 }
 
 // codexQueueTimeout is how long one `codex queue` may take.
@@ -58,11 +63,11 @@ const codexQueueTimeout = 20 * time.Second
 // codexFallbackLine is sent when the bell's line does not match codexLine.
 const codexFallbackLine = "[LOC] 🔔 new mail → read"
 
-// codexUUID is the only address shape this listener takes. A session NAME is a
-// label any window can set (`/rename`, or the app server's thread/name/set), so
-// a scratch window renamed like a seat would take that seat's bells. The UUID
-// of a session the seat resumes does not change.
+// A session name is a label any window can set. Selection uses a UUID or the
+// canonical working directory of one open root conversation.
 var codexUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+const codexFolderPrefix = "folder:"
 
 // codexName is the shape a sender or house must have to appear in a line.
 const codexName = `[a-z0-9][a-z0-9._-]{0,63}`
@@ -75,10 +80,13 @@ var codexLine = regexp.MustCompile(`^🔔 [0-9]{1,9} new( from ` + codexName + `
 // went to.
 var codexQueued = regexp.MustCompile(`(?m)^Queued message (\S+) for thread ([0-9a-f-]{36})\.?\s*$`)
 
-// validCodexAddress refuses anything but a canonical session UUID.
+// validCodexAddress refuses a name, relative folder or noncanonical UUID.
 func validCodexAddress(address string) error {
+	if folder, ok := strings.CutPrefix(address, codexFolderPrefix); ok && filepath.IsAbs(folder) {
+		return nil
+	}
 	if !codexUUID.MatchString(address) {
-		return fmt.Errorf("the 'codex' listener needs the Codex session's UUID as LOC_LISTENER_ADDRESS (lowercase, 8-4-4-4-12), not %q: a session name can be set by any window", address)
+		return fmt.Errorf("the 'codex' listener needs a lowercase UUID or folder:/absolute/path as LOC_LISTENER_ADDRESS, not %q: a session name can be set by any window", address)
 	}
 	return nil
 }
@@ -110,8 +118,7 @@ func codexMessage(bell string) string {
 	return codexFallbackLine
 }
 
-// HoldsUntilRead says that every ring of this notifier is one more turn for
-// the agent, so the bell must not ring again until the seat has read.
+// HoldsUntilRead asks the bell to track a queued line until a read or a recheck.
 func (n *codexNotifier) HoldsUntilRead() bool { return true }
 
 // Ring queues one line in the seat's Codex session.
@@ -122,6 +129,38 @@ func (n *codexNotifier) Ring(endpoint, address, bell, _ string) error {
 	bin, err := codexBinary()
 	if err != nil {
 		return n.fail(endpoint, err.Error())
+	}
+	n.mu.Lock()
+	revision := n.revision
+	n.mu.Unlock()
+	var checkErr error
+	if folder, ok := strings.CutPrefix(address, codexFolderPrefix); ok {
+		ask := n.folder
+		if ask == nil {
+			ask = func(binary, folder string) (string, error) {
+				var id string
+				err := withCodexQueries(binary, func(q codexQueries) error {
+					var err error
+					id, err = q.folderThread(folder)
+					return err
+				})
+				return id, err
+			}
+		}
+		address, err = ask(bin, folder)
+		if err != nil {
+			return n.fail(endpoint, err.Error())
+		}
+	} else {
+		ask := n.loaded
+		if ask == nil {
+			ask = codexConversationLoaded
+		}
+		var open bool
+		open, checkErr = ask(bin, address)
+		if checkErr == nil && !open {
+			return n.fail(endpoint, fmt.Sprintf("Codex conversation %s is not open; bell not delivered", address))
+		}
 	}
 	timeout := n.timeout
 	if timeout <= 0 {
@@ -134,6 +173,7 @@ func (n *codexNotifier) Ring(endpoint, address, bell, _ string) error {
 	// session the daemon has not loaded is not started by a bell.
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, "queue", "--thread", address, "--message", codexMessage(bell))
+	cmd.WaitDelay = time.Second
 	cmd.Stdin = nil
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -157,8 +197,12 @@ func (n *codexNotifier) Ring(endpoint, address, bell, _ string) error {
 	if m[2] != address {
 		return n.fail(endpoint, fmt.Sprintf("codex queued for thread %s, not the seat's %s", m[2], address))
 	}
-	n.log(fmt.Sprintf("nudge %s queued %s in codex thread %s", endpoint, m[1], address))
-	n.record(endpoint, codexState{Binary: bin, Queued: m[1], QueuedAt: time.Now().UTC()})
+	note := ""
+	if checkErr != nil {
+		note = " (rang, not checked that it is open)"
+	}
+	n.log(fmt.Sprintf("nudge %s queued %s in codex thread %s%s", endpoint, m[1], address, note))
+	n.record(endpoint, revision, codexState{Binary: bin, Thread: address, OpenUnchecked: checkErr != nil, Queued: m[1], QueuedAt: time.Now().UTC()})
 	return nil
 }
 
@@ -167,27 +211,84 @@ func (n *codexNotifier) Ring(endpoint, address, bell, _ string) error {
 func (n *codexNotifier) Read(endpoint string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.pending = codexState{}
+	n.revision++
+	n.lastFailure = ""
 	st, _ := readCodexState(endpoint)
-	st.Queued, st.QueuedAt = "", time.Time{}
+	st.Queued, st.QueuedAt, st.OpenUnchecked = "", time.Time{}, false
 	writeCodexState(endpoint, st)
 }
 
 func (n *codexNotifier) fail(endpoint, reason string) error {
-	n.log(fmt.Sprintf("nudge %s failed: %s", endpoint, reason))
 	n.mu.Lock()
 	st, _ := readCodexState(endpoint)
-	st.Failure, st.FailedAt = clip(reason), time.Now().UTC()
-	writeCodexState(endpoint, st)
+	changed := n.lastFailure != reason
+	if changed {
+		n.lastFailure = reason
+		st.Failure, st.FailedAt = clip(reason), time.Now().UTC()
+		writeCodexState(endpoint, st)
+	}
 	n.mu.Unlock()
+	if changed {
+		n.log(fmt.Sprintf("nudge %s failed: %s", endpoint, reason))
+	}
 	return errors.New(reason)
 }
 
-func (n *codexNotifier) record(endpoint string, st codexState) {
+func (n *codexNotifier) record(endpoint string, revision uint64, st codexState) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	old, _ := readCodexState(endpoint)
 	st.Failure, st.FailedAt = old.Failure, old.FailedAt
+	n.lastFailure = ""
+	if n.revision == revision {
+		n.pending = st
+	} else {
+		st.Queued, st.QueuedAt, st.OpenUnchecked = "", time.Time{}, false
+	}
 	writeCodexState(endpoint, st)
+}
+
+func (n *codexNotifier) recheckCodex() codexHoldDecision {
+	n.mu.Lock()
+	pending := n.pending
+	n.mu.Unlock()
+	if pending.Queued == "" {
+		return codexKeepHolding
+	}
+	decision := codexKeepHolding
+	query := n.query
+	if query == nil {
+		query = withCodexQueries
+	}
+	err := query(pending.Binary, func(q codexQueries) error {
+		loaded, err := q.loaded()
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(loaded, pending.Thread) {
+			decision = codexFindAgain
+			return nil
+		}
+		state, err := q.state(pending.Thread)
+		if err != nil {
+			return err
+		}
+		if state == "idle" || state == "systemError" {
+			lines, err := q.queued(pending.Thread)
+			if err != nil {
+				return err
+			}
+			decision = decideCodexHold(true, state, true, slices.Contains(lines, pending.Queued))
+			return nil
+		}
+		decision = decideCodexHold(true, state, false, false)
+		return nil
+	})
+	if err != nil {
+		return codexKeepHolding
+	}
+	return decision
 }
 
 // codexState is what `loc status` can show about a codex seat's bell, written
@@ -195,11 +296,13 @@ func (n *codexNotifier) record(endpoint string, st codexState) {
 // bell's memory: the hold lives in the bell, and a restarted holder starts
 // with none.
 type codexState struct {
-	Binary   string    `json:"binary,omitempty"`
-	Queued   string    `json:"queued,omitempty"`
-	QueuedAt time.Time `json:"queued_at,omitempty"`
-	Failure  string    `json:"failure,omitempty"`
-	FailedAt time.Time `json:"failed_at,omitempty"`
+	Thread        string    `json:"thread,omitempty"`
+	OpenUnchecked bool      `json:"open_unchecked,omitempty"`
+	Binary        string    `json:"binary,omitempty"`
+	Queued        string    `json:"queued,omitempty"`
+	QueuedAt      time.Time `json:"queued_at,omitempty"`
+	Failure       string    `json:"failure,omitempty"`
+	FailedAt      time.Time `json:"failed_at,omitempty"`
 }
 
 // CodexStatePath is where a codex seat's report lives.
@@ -278,6 +381,12 @@ func CodexStatusLine(endpoint string, now time.Time) string {
 		}
 	}
 	var parts []string
+	if st.Thread != "" {
+		parts = append(parts, "last thread "+st.Thread)
+	}
+	if st.OpenUnchecked {
+		parts = append(parts, "rang, not checked that it is open")
+	}
 	if st.Queued != "" {
 		parts = append(parts, fmt.Sprintf("bell %s queued %s ago, not read yet", st.Queued, codexAge(st.QueuedAt, now)))
 	} else {

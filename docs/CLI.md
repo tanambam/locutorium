@@ -753,7 +753,7 @@ any other value and names these seven.
 | `claude` | runs a one-shot `claude -p` courier that delivers the bell with `SendMessage` | a tmux pane id the courier matches a session by |
 | `webhook` | sends the bell as one HTTP `POST` | a loopback `http` URL, such as `http://127.0.0.1:8644/hooks/bell` |
 | `bells` | hands the bell to `loc bells`, which the agent runs in the background; it types nothing | unused, and still required; write the seat's own name |
-| `codex` | queues the bell in the agent's Codex CLI session with `codex queue`; it types nothing | the session's UUID, such as `01a296d6-d89e-7a52-8488-560f99338662`; a session name is refused |
+| `codex` | queues the bell in the agent's Codex CLI session with `codex queue`; it types nothing | `folder:/absolute/path/to/seat` or the session's UUID, such as `01a296d6-d89e-7a52-8488-560f99338662` |
 | `none` | rings nothing; the seat finds its mail on the next `read` | unused, and still required |
 
 **Finding the address.** Run this inside the pane:
@@ -823,25 +823,35 @@ reaches it there.
 
 - **It types nothing.** Text in the session's input box stays as it is. An idle session starts a turn within
   seconds; a busy one takes the line when its turn ends.
-- **One line until the seat reads.** Every queued line is one turn, so after one line each further try is
-  `held` until the seat reads with the `read` tool (a peek counts), or a retry finds nothing unread. The hold has
-  no other end and no time limit: a turn can run for half an hour. A
-  line that waits longer than `codex_hold_warn_minutes` is written once to the delivery log and shown by
-  `loc status`.
-- **The address is the session's UUID.** A session name is a label any window can set. The notifier also
-  checks that Codex says it queued the line for that UUID, and records `failed` when it names another.
+- **One pending line.** While mail is unread, Locutorium checks the Codex queue at the held recheck
+  interval (five minutes by default). It holds while the conversation is active, while the line remains
+  queued, or when it cannot verify the result. Once an idle conversation has used the line without
+  reading, the first reminder can ring at the next recheck. Further reminders without new mail wait
+  at least 30 minutes. New mail checks at once and can ring if the prior line has been used. The
+  `read` tool or an empty mail queue ends the hold. A line waiting longer than
+  `codex_hold_warn_minutes` is written once to the delivery log and shown by `loc status`.
+- **Folder addresses follow a fresh conversation.** Locutorium resolves links and looks for exactly
+  one loaded root conversation in the directory. It excludes subagents and ephemeral conversations.
+  If there are zero or several matches, or the query fails, it queues nothing and rechecks while mail
+  waits. Failed attempts use the ordinary retry delay until the configured try limit, then continue
+  at the held recheck interval. A fixed UUID remains supported. If the UUID query is unavailable, that route still tries
+  to queue and records that it could not check whether the conversation was open. In either mode
+  Codex must acknowledge the selected UUID before Locutorium counts the bell as rung.
 - **The line is the bell's own text and nothing else.** A queued line is recorded in the session as a user
   turn. It starts with `[LOC] 🔔`, and any name that is not a plain lowercase name is replaced by a fixed
   line with no names.
-- **A closed window still gets turns.** While the daemon holds the session loaded, a queued line runs a full
-  turn with nobody watching. No `--resume` is passed, so a session the daemon has not loaded is not started.
+- **A closed window may still get turns.** The daemon can retain a conversation after its window closes.
+  It can also unload a conversation between the lookup and the queue command. If a line lands in the
+  saved conversation during that gap, it can run when someone resumes it. Locutorium checks again
+  while mail waits, and a folder address can follow a replacement conversation once it is the only match.
 - **Which `codex`:** `LOC_CODEX`, an absolute path, or else the first `codex` on `PATH`. Set `LOC_CODEX` for
   a holder started by launchd or a terminal multiplexer, whose `PATH` can differ from your shell's.
 - **Finding the UUID:** the session's file name under `~/.codex/sessions/` ends with it, and
   `codex resume` lists sessions.
 
-The `claude` notifier spawns at most one courier per seat per 30 seconds. A ring inside that window
-is dropped and logged `rate-limited`. Nothing is lost, because the queue holds the message.
+The `claude` notifier spawns at most one courier per seat per 30 seconds. During that window the
+log records a skip. It uses neither a try nor the breaker's budget. The ordinary retry can still
+ring as long as the seat has unread mail.
 
 **The `webhook` notifier** sends one `POST` to the address. The body is JSON, and it is the same for
 every bell:
