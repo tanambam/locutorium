@@ -74,6 +74,13 @@ func TestCodexBell_AbsentConversationKeepsAskingPastTryLimit(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		now = now.Add(b.heldGap)
 		sch.run(t, len(sch.delays())-1)
+		want := b.heldGap
+		if i == 0 {
+			want = b.gap // the failure is try 2, so try 3 keeps the ordinary gap
+		}
+		if got := sch.delays()[len(sch.delays())-1]; got != want {
+			t.Fatalf("delay after failed try %d: got %s, want %s", i+2, got, want)
+		}
 	}
 	if got := results(t, dir); !sameStrings(got, []string{"1/3 rang", "2/3 failed"}) {
 		t.Fatalf("history repeated or mislabeled an absent conversation: %v", got)
@@ -83,6 +90,30 @@ func TestCodexBell_AbsentConversationKeepsAskingPastTryLimit(t *testing.T) {
 	sch.run(t, len(sch.delays())-1)
 	if got := results(t, dir); !sameStrings(got, []string{"1/3 rang", "2/3 failed", "3/3 rang"}) {
 		t.Fatalf("history after a new conversation opened: %v", got)
+	}
+}
+
+func TestCodexBell_ReplacementConversationStartsWithFirstReminderGap(t *testing.T) {
+	home(t, "provider = none\n")
+	f := &fake{unread: 1}
+	now := bellRecordClock
+	b, sch, h, _ := holdingBell(t, f, func() time.Time { return now })
+	b.heldGap = 5 * time.Minute
+	check := &recheckingNotifier{holdingNotifier: h, decision: codexLineSpent}
+	b.s.d.Notify = check
+	b.arrived("workshop.binder")
+	b.fire()
+	recheck := func() {
+		now = now.Add(b.heldGap)
+		sch.run(t, len(sch.delays())-1)
+	}
+	recheck() // first reminder of the first conversation
+	check.decision = codexFindAgain
+	recheck() // the conversation closed, and the replacement accepted a fresh line
+	check.decision = codexLineSpent
+	recheck()
+	if h.rings != 4 {
+		t.Fatalf("the replacement conversation did not get its first reminder after five minutes: %d rings", h.rings)
 	}
 }
 

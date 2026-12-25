@@ -497,6 +497,9 @@ func (b *bell) ring(n int, courier, from string, fresh bool) error {
 			if b.codexRings > 1 {
 				interval = max(interval, 30*time.Minute)
 			}
+			if decision == codexFindAgain {
+				b.codexRings = 0
+			}
 			switch {
 			case decision == codexFindAgain, decision == codexLineSpent && (fresh || now.Sub(mark) >= interval):
 				b.queuedAt, b.warned = time.Time{}, false
@@ -654,7 +657,7 @@ func (b *bell) counted(n int, result, reason string) {
 	}
 	final := !codexRecheck && !deferred && try >= of
 	gap := b.gap
-	if held || codexRecheck {
+	if held || (codexRecheck && (result == resultRang || try >= of)) {
 		gap = b.heldGap
 	}
 	unchanged := false

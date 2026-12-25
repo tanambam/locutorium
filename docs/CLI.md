@@ -833,7 +833,8 @@ reaches it there.
 - **Folder addresses follow a fresh conversation.** Locutorium resolves links and looks for exactly
   one loaded root conversation in the directory. It excludes subagents and ephemeral conversations.
   If there are zero or several matches, or the query fails, it queues nothing and rechecks while mail
-  waits. A fixed UUID remains supported. If the UUID query is unavailable, that route still tries
+  waits. Failed attempts use the ordinary retry delay until the configured try limit, then continue
+  at the held recheck interval. A fixed UUID remains supported. If the UUID query is unavailable, that route still tries
   to queue and records that it could not check whether the conversation was open. In either mode
   Codex must acknowledge the selected UUID before Locutorium counts the bell as rung.
 - **The line is the bell's own text and nothing else.** A queued line is recorded in the session as a user

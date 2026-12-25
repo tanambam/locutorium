@@ -97,7 +97,7 @@ func (q codexQueries) folderThread(folder string) (string, error) {
 	for _, id := range ids {
 		thread, err := q.thread(id)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("cannot select a Codex conversation in %q: could not read loaded conversation %s", folder, id)
 		}
 		if thread.Status.Type == "notLoaded" || thread.ParentThreadID != "" || thread.AttachedToThreadID != "" {
 			continue

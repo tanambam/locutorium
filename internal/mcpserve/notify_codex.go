@@ -45,6 +45,7 @@ type codexNotifier struct {
 	log    func(string)
 	loaded func(binary, id string) (bool, error)
 	folder func(binary, folder string) (string, error)
+	query  func(string, func(codexQueries) error) error
 
 	// timeout bounds one `codex queue`. It answered in under a second in every
 	// measurement; a daemon that does not answer is a broken bell, not a busy one.
@@ -256,7 +257,11 @@ func (n *codexNotifier) recheckCodex() codexHoldDecision {
 		return codexKeepHolding
 	}
 	decision := codexKeepHolding
-	err := withCodexQueries(pending.Binary, func(q codexQueries) error {
+	query := n.query
+	if query == nil {
+		query = withCodexQueries
+	}
+	err := query(pending.Binary, func(q codexQueries) error {
 		loaded, err := q.loaded()
 		if err != nil {
 			return err

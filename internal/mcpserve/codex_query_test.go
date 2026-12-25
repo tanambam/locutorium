@@ -152,6 +152,12 @@ func TestCodexFolderSelectsOnlyOneOpenRoot(t *testing.T) {
 	if id, err := q.folderThread(alias); err != nil || id != codexSeatUUID {
 		t.Fatalf("symlink and child: %q, %v", id, err)
 	}
+	other := replies[codexOtherUUID]
+	replies[codexOtherUUID] = nil
+	if _, err := q.folderThread(folder); err == nil || !strings.Contains(err.Error(), "could not read loaded conversation "+codexOtherUUID) {
+		t.Fatalf("failed thread/read should withhold selection: %v", err)
+	}
+	replies[codexOtherUUID] = other
 	replies[codexOtherUUID]["source"] = "cli"
 	if _, err := q.folderThread(folder); err == nil || !strings.Contains(err.Error(), codexOtherUUID) {
 		t.Fatalf("two open root sessions: %v", err)
@@ -163,10 +169,10 @@ func TestCodexFolderSelectsOnlyOneOpenRoot(t *testing.T) {
 	}
 }
 
-func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
+func scriptedCodexProxy(t *testing.T, replies map[string]string) (*codexProxy, func() []string) {
+	t.Helper()
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	t.Cleanup(func() { client.Close(); server.Close() })
 	_ = client.SetDeadline(time.Now().Add(3 * time.Second))
 	_ = server.SetDeadline(time.Now().Add(3 * time.Second))
 	observed := make(chan []string, 1)
@@ -181,7 +187,7 @@ func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
 		input := req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 		accept := sha1.Sum([]byte(input))
 		fmt.Fprintf(server, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(accept[:]))
-		for range 3 {
+		for range 2 + len(replies) {
 			var head [2]byte
 			if _, err := io.ReadFull(reader, head[:]); err != nil || head[0] != 0x81 || head[1]&0x80 == 0 {
 				return
@@ -218,11 +224,33 @@ func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
 			if call.Method == "initialized" {
 				continue
 			}
-			body := fmt.Sprintf(`{"id":%d,"result":{"data":[]}}`, call.ID)
-			server.Write(append([]byte{0x81, byte(len(body))}, []byte(body)...))
+			result := replies[call.Method]
+			if call.Method == "initialize" {
+				result = "{}"
+			}
+			if result == "" {
+				return
+			}
+			body := fmt.Sprintf(`{"id":%d,"result":%s}`, call.ID, result)
+			frame := []byte{0x81}
+			if len(body) < 126 {
+				frame = append(frame, byte(len(body)))
+			} else {
+				frame = binary.BigEndian.AppendUint16(append(frame, 126), uint16(len(body)))
+			}
+			if _, err := server.Write(append(frame, body...)); err != nil {
+				return
+			}
 		}
 	}()
-	proxy := codexProxy{in: client, out: bufio.NewReader(client)}
+	return &codexProxy{in: client, out: bufio.NewReader(client)}, func() []string {
+		client.Close()
+		return <-observed
+	}
+}
+
+func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
+	proxy, observed := scriptedCodexProxy(t, map[string]string{"thread/loaded/list": `{"data":[]}`})
 	if err := proxy.initialize(); err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +265,131 @@ func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
 		`{"method":"initialized"}`,
 		`{"id":2,"method":"thread/loaded/list","params":{}}`,
 	}
-	if got := <-observed; !sameStrings(got, want) {
+	if got := observed(); !sameStrings(got, want) {
 		t.Fatalf("requests: %v, want %v", got, want)
+	}
+}
+
+func TestCodexNotifierRechecksItsQueuedLineThroughAppServer(t *testing.T) {
+	const own = "known-line"
+	loaded := `{"data":["` + codexSeatUUID + `"]}`
+	state := func(s string) string {
+		return `{"thread":{"id":"` + codexSeatUUID + `","status":{"type":"` + s + `"},"preview":"PRIVATE_FIXTURE"}}`
+	}
+	for _, tc := range []struct {
+		name, loaded, state, queue string
+		want                       codexHoldDecision
+	}{
+		{"own line queued", loaded, state("idle"), `{"data":[{"id":"` + own + `","text":"PRIVATE_FIXTURE"}]}`, codexKeepHolding},
+		{"only a different line queued", loaded, state("idle"), `{"data":[{"id":"other-line"}]}`, codexLineSpent},
+		{"not listed", `{"data":[]}`, "", "", codexFindAgain},
+		{"not loaded", loaded, state("notLoaded"), "", codexFindAgain},
+		{"active", loaded, state("active"), "", codexKeepHolding},
+		{"unknown queue", loaded, state("systemError"), `{"error":"PRIVATE_FIXTURE"}`, codexKeepHolding},
+		{"broken thread", loaded, `{}`, "", codexKeepHolding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			replies := map[string]string{"thread/loaded/list": tc.loaded}
+			methods := []string{"initialize", "initialized", "thread/loaded/list"}
+			for _, reply := range []struct{ method, data string }{
+				{"thread/read", tc.state}, {"thread/queue/list", tc.queue},
+			} {
+				if reply.data != "" {
+					replies[reply.method] = reply.data
+					methods = append(methods, reply.method)
+				}
+			}
+			proxy, observed := scriptedCodexProxy(t, replies)
+			n, log := codexNotifierFor(t)
+			n.pending = codexState{Binary: "fake", Thread: codexSeatUUID, Queued: own}
+			n.query = func(binary string, ask func(codexQueries) error) error {
+				if binary != "fake" {
+					t.Fatalf("recheck targeted binary %q", binary)
+				}
+				if err := proxy.initialize(); err != nil {
+					return err
+				}
+				return ask(codexQueries{call: proxy.call})
+			}
+			if got := n.recheckCodex(); got != tc.want {
+				t.Fatalf("decision %v, want %v", got, tc.want)
+			}
+			var got []string
+			for _, data := range observed() {
+				var call struct {
+					Method string
+					Params struct {
+						ThreadID     string
+						IncludeTurns *bool
+					}
+				}
+				if err := json.Unmarshal([]byte(data), &call); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, call.Method)
+				if (call.Method == "thread/read" || call.Method == "thread/queue/list") && call.Params.ThreadID != codexSeatUUID {
+					t.Fatalf("recheck targeted wrong thread: %s", data)
+				}
+				if call.Method == "thread/read" && (call.Params.IncludeTurns == nil || *call.Params.IncludeTurns) {
+					t.Fatalf("recheck asked for turn contents: %s", data)
+				}
+			}
+			if !sameStrings(got, methods) || len(*log) != 0 {
+				t.Fatalf("calls %v, want %v; log %v", got, methods, *log)
+			}
+		})
+	}
+}
+
+func TestCodexBell_FolderRecoveryDoesNotQueueUntilAConversationOpens(t *testing.T) {
+	dir := home(t, "provider = none\n")
+	f := &fake{unread: 1}
+	b, sch, _ := retryBell(t, f, func() time.Time { return bellRecordClock })
+	folder := t.TempDir()
+	b.s.address = "folder:" + folder
+	bin, rec := filepath.Join(folder, "codex"), filepath.Join(folder, "calls")
+	script := `#!/bin/sh
+[ "$1" = queue ] || exit 1
+printf '%s\n' "$3" >> "$CODEX_QUEUE_FIXTURE_LOG"
+printf 'Queued message one for thread %s.\n' "$3"
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LOC_CODEX", bin)
+	t.Setenv("CODEX_QUEUE_FIXTURE_LOG", rec)
+	thread := codexSeatUUID
+	n := &codexNotifier{log: func(string) {}, folder: func(_, _ string) (string, error) {
+		if thread == "" {
+			return "", errors.New("no open Codex conversation; bell not delivered")
+		}
+		return thread, nil
+	}}
+	proxy, observed := scriptedCodexProxy(t, map[string]string{"thread/loaded/list": `{"data":[]}`})
+	n.query = func(_ string, ask func(codexQueries) error) error {
+		if err := proxy.initialize(); err != nil {
+			return err
+		}
+		return ask(codexQueries{call: proxy.call})
+	}
+	b.s.d.Notify = n
+	b.arrived("workshop.binder")
+	b.fire()
+	thread = ""
+	sch.run(t, len(sch.delays())-1)
+	if got := observed(); len(got) != 3 {
+		t.Fatalf("unloaded conversation needed only one read-only query: %v", got)
+	}
+	if got := argv(t, rec); !sameStrings(got, []string{codexSeatUUID}) {
+		t.Fatalf("queued to a closed conversation: %v", got)
+	}
+	if got := results(t, dir); !sameStrings(got, []string{"1/3 rang", "2/3 failed"}) {
+		t.Fatalf("unloaded conversation did not record a failed try: %v", got)
+	}
+	thread = codexOtherUUID
+	sch.run(t, len(sch.delays())-1)
+	if got := argv(t, rec); !sameStrings(got, []string{codexSeatUUID, codexOtherUUID}) {
+		t.Fatalf("replacement conversation did not receive the next bell: %v", got)
 	}
 }
 
