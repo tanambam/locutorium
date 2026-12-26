@@ -828,7 +828,10 @@ reaches it there.
   queued, or when it cannot verify the result. Once an idle conversation has used the line without
   reading, the first reminder can ring at the next recheck. Further reminders without new mail wait
   at least 30 minutes. New mail checks at once and can ring if the prior line has been used. The
-  `read` tool or an empty mail queue ends the hold. A line waiting longer than
+  `read` tool or an empty mail queue ends the hold. If the agent read its mail before Codex used the
+  line, Locutorium deletes that line, by its own id, once the broker counts no unread mail; no other
+  queued text is touched. A Codex that cannot delete it runs one turn that finds nothing. A line
+  waiting longer than
   `codex_hold_warn_minutes` is written once to the delivery log and shown by `loc status`.
 - **Folder addresses follow a fresh conversation.** Locutorium resolves links and looks for exactly
   one loaded root conversation in the directory. It excludes subagents and ephemeral conversations.
@@ -948,6 +951,14 @@ and no body:
 
 and appends `wake <endpoint> count=3` to `run/<endpoint>.delivery.log`. A tripped breaker says so
 once. Nothing is lost to a suppressed wake: the queue keeps the truth.
+
+**Over the hourly cap the bell slows, and it does not stop.** Once `wake_breaker_per_hour` rings have
+been made in a clock hour, the seat is rung at most once in five minutes while mail waits, until the
+hour turns. The line carries the number of messages that wait. These rings use none of the streak's
+tries, so the bell does not give up during that time. An attempt that comes too early is recorded as
+`slowed`. `loc send` still prints its `sent` line, with a second line that starts with `note:` and says
+that the bell is slow; `loc status` says it on the seat's row while its mail is unread. The cap per minute is different: it
+suppresses, because it guards against a loop.
 
 **One flat rule: while the seat has unread mail, the bell tries.** A try is a try whatever it came
 to. The four outcomes are `rang`, `refused` by a busy pane, `suppressed` by the breaker, and
@@ -1170,7 +1181,7 @@ unless it says not to.
 | `heartbeat_log_retention_days` | `7` | heartbeat log files older than this are deleted when loc starts |
 | `wake_window_seconds` | `5` | wakes are coalesced across this window (`loc mcp`) |
 | `wake_breaker_per_minute` | `6` | cap on wakes per minute (`loc mcp`) |
-| `wake_breaker_per_hour` | `60` | cap on wakes per hour (`loc mcp`) |
+| `wake_breaker_per_hour` | `60` | wakes per clock hour before the bell slows to one in five minutes (`loc mcp`) |
 | `wake_retry_seconds` | `60` | the fixed gap between one try of a seat's bell and the next (`loc mcp`) |
 | `wake_tries` | `3` | how many times a bell tries while mail is unread, before it gives up (`loc mcp`) |
 | `wake_held_recheck_seconds` | `300` | the gap before a bell asks again after the seat's receiver answered that it holds the bell (`loc mcp`) |

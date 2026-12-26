@@ -25,7 +25,7 @@ import (
 //
 //	wake_window_seconds      arrivals are coalesced across this window
 //	wake_breaker_per_minute  cap per calendar minute
-//	wake_breaker_per_hour    cap per calendar hour
+//	wake_breaker_per_hour    rings per calendar hour before the bell slows
 //
 // Three more keys belong to this listener alone. They sit in the config table,
 // so the file the daemon writes carries them and their defaults live in one
@@ -57,6 +57,13 @@ import (
 // A courier skipped during its rate limit gave no bell to the receiver.
 // It keeps its try and breaker charge available, with the ordinary retry gap.
 //
+// OVER THE HOURLY CAP THE BELL SLOWS, IT DOES NOT STOP. While mail waits, the
+// seat is rung once in slowGap until the clock hour turns, and the line says how
+// many messages wait. A bell in the slow state spends none of the streak's
+// tries, so it cannot give up there. An attempt that comes too early is written
+// down as `slowed`. The cap per minute still suppresses: it is the guard
+// against a loop.
+//
 // A suppressed wake loses NOTHING: the messages are in the queue, and the next
 // read finds all of them. That is what makes a cap safe to have.
 
@@ -64,6 +71,9 @@ const (
 	defaultWakeWindow    = 5
 	defaultBreakerMinute = 6
 	defaultBreakerHour   = 60
+
+	// slowGap is the least time between two rings over the hourly cap.
+	slowGap = 5 * time.Minute
 )
 
 // The record's results for one bell attempt.
@@ -74,6 +84,7 @@ const (
 	resultFailed     = "failed"
 	resultHeld       = "held"
 	resultSkipped    = "skipped"
+	resultSlowed     = "slowed"
 )
 
 // reasonNoCount is what a try reports when the broker could not say how much
@@ -84,9 +95,14 @@ const reasonNoCount = "the unread count could not be read"
 // errSuppressed is what a ring returns when THE BREAKER refused it. Nothing
 // reached the pane and nothing was typed. It is one outcome of a try like any
 // other: the try is counted, the record says `suppressed`, and the mail keeps
-// its place in the queue until a later try finds the breaker open; the breaker
-// un-trips on the hour.
+// its place in the queue until a later try finds the breaker open, in the next
+// minute.
 var errSuppressed = errors.New("suppressed by the breaker")
+
+// errSlowed is what a ring returns over the hourly cap when the last ring was
+// less than slowGap ago. The try is kept, and the next one comes when a ring
+// is allowed again.
+var errSlowed = errors.New("slow: over the hourly cap, one ring in 5 minutes")
 
 // defaultCourierName is what the courier is called when the bell cannot say
 // who sent the mail. The startup backlog path asks the broker HOW MUCH mail is
@@ -183,6 +199,12 @@ type bell struct {
 	minuteN, hourN           int
 	tripped                  bool
 
+	// slow says that the attempt in hand met a spent hourly cap. slowSaid says
+	// that this hour's slow state is in the record. lastRing is when the last
+	// charged ring was made.
+	slow, slowSaid bool
+	lastRing       time.Time
+
 	// queuedAt is when the line now waiting in the agent's session was
 	// queued, for a notifier that holds the bell until the seat reads
 	// (holdsUntilRead); zero when none waits. warned says the one warning for
@@ -207,6 +229,13 @@ type bell struct {
 type holdsUntilRead interface {
 	HoldsUntilRead() bool
 	Read(endpoint string)
+}
+
+// takesBack is a notifier that can delete a line it queued and Codex has not
+// used yet.
+type takesBack interface {
+	queuedLine() codexState
+	takeBack(endpoint string, line codexState)
 }
 
 type rechecksCodex interface {
@@ -477,6 +506,7 @@ func (b *bell) ring(n int, courier, from string, fresh bool) error {
 		return errSuppressed
 	}
 	now := b.s.d.Now()
+	b.slow = false
 	holder, holds := b.s.d.Notify.(holdsUntilRead)
 	holds = holds && holder.HoldsUntilRead()
 	if holds && !b.queuedAt.IsZero() {
@@ -527,7 +557,12 @@ func (b *bell) ring(n int, courier, from string, fresh bool) error {
 		return heldAnswer{fmt.Errorf("a bell is queued in the agent's session, not read yet")}
 	}
 	b.roll(now)
-	if b.minuteN >= b.perMin || b.hourN >= b.perHour {
+	b.slow = b.hourN >= b.perHour
+	if b.slow && b.slowWait(now) > 0 {
+		b.mu.Unlock()
+		return errSlowed
+	}
+	if b.minuteN >= b.perMin {
 		first := !b.tripped
 		b.tripped = true
 		minN, hourN := b.minuteN, b.hourN
@@ -544,6 +579,8 @@ func (b *bell) ring(n int, courier, from string, fresh bool) error {
 	b.minuteN++
 	b.hourN++
 	minute, hour := b.minuteBucket, b.hourBucket
+	before := b.lastRing
+	b.lastRing = now
 	b.mu.Unlock()
 
 	// The line names the sender whenever the name survived the shape check. A
@@ -598,6 +635,9 @@ func (b *bell) ring(n int, courier, from string, fresh bool) error {
 		// the hourly cap and silence the bells after it.
 		b.mu.Lock()
 		b.giveBack(minute, hour)
+		if b.lastRing.Equal(now) {
+			b.lastRing = before
+		}
 		b.mu.Unlock()
 	}
 	return err
@@ -626,7 +666,8 @@ func (b *bell) try(n int, courier, from string, fresh bool) {
 // for — the next one the streak would make — so `2/3 held` then `2/3 failed`
 // reads as one slot asked twice. It is not a failed bell, so it raises no
 // warning. A rate-limited courier records `skipped` and also keeps its try,
-// but uses the ordinary retry gap.
+// but uses the ordinary retry gap. Over the hourly cap every attempt keeps its
+// try, whatever it came to, and the next one waits until a ring is allowed.
 //
 // THE WARNING AND THE EVENT GO TO DIFFERENT READERS. The warning lands in
 // this seat's own delivery log, which is plain text and is found by somebody
@@ -643,13 +684,16 @@ func (b *bell) counted(n int, result, reason string) {
 		return
 	}
 	held := result == resultHeld
-	deferred := held || result == resultSkipped
+	slow := b.slow
+	b.slow = false // it belongs to the ring just made, not to a try that reached no ring
+	deferred := held || result == resultSkipped || slow
 	_, codexRecheck := b.s.d.Notify.(rechecksCodex)
 	if !deferred && (!codexRecheck || b.tries < b.maxTries) {
 		b.tries++
 	}
 	if result == resultRang {
-		b.rangs++
+		// Slow rings spend no try, so there can be more of them than tries.
+		b.rangs = min(b.rangs+1, b.maxTries)
 	}
 	try, of, rangs := b.tries, b.maxTries, b.rangs
 	if deferred {
@@ -660,6 +704,21 @@ func (b *bell) counted(n int, result, reason string) {
 	if held || (codexRecheck && (result == resultRang || try >= of)) {
 		gap = b.heldGap
 	}
+	if slow {
+		// A refusal or a skip gave its ring back, so the ordinary gap stands.
+		gap = max(gap, b.slowWait(b.s.d.Now()))
+		if result == resultSlowed {
+			gap = max(time.Second, b.slowWait(b.s.d.Now()))
+		}
+	}
+	// THE SLOW STATE IS RECORDED ONCE IN THE HOUR, when the ring that spends
+	// the cap has been made. `loc send` and `loc status` read that line.
+	b.roll(b.s.d.Now())
+	begins := b.hourN >= b.perHour && !b.slowSaid
+	if begins {
+		b.slowSaid = true
+	}
+	until := time.Unix((b.hourBucket+1)*3600, 0)
 	unchanged := false
 	if codexRecheck {
 		try = min(try, of)
@@ -672,6 +731,11 @@ func (b *bell) counted(n int, result, reason string) {
 		b.tryTimer = b.afterFunc(gap, func() { b.again(id) })
 	}
 	b.mu.Unlock()
+	if begins {
+		loc.LogBellSlow(b.s.d.Endpoint, errSlowed.Error(), until, b.s.d.Now())
+		b.s.log(fmt.Sprintf("BELL SLOW for %s (hr %d/%d): one ring in %s while mail waits, until %s",
+			b.s.d.Endpoint, b.perHour, b.perHour, slowGap, until.UTC().Format(time.RFC3339)))
+	}
 	if unchanged {
 		return
 	}
@@ -695,8 +759,8 @@ func (b *bell) counted(n int, result, reason string) {
 		}
 		b.s.log(fmt.Sprintf("bell %s held %s; asking again in %s",
 			b.s.d.Endpoint, who, gap))
-	case resultSkipped:
-		b.s.log(fmt.Sprintf("bell %s skipped: %s; asking again in %s", b.s.d.Endpoint, reason, gap))
+	case resultSkipped, resultSlowed:
+		b.s.log(fmt.Sprintf("bell %s %s: %s; asking again in %s", b.s.d.Endpoint, result, reason, gap))
 	default:
 		// A BELL THAT COULD NOT RING SAYS SO, and is never recorded as a wake.
 		b.s.warn(fmt.Sprintf("bell failed %s: %s", b.s.d.Endpoint, reason))
@@ -726,6 +790,8 @@ func outcome(err error) (result, reason string) {
 		return resultRang, ""
 	case errors.Is(err, errSuppressed):
 		return resultSuppressed, errSuppressed.Error()
+	case errors.Is(err, errSlowed):
+		return resultSlowed, errSlowed.Error()
 	case errors.Is(err, ErrHeld):
 		return resultHeld, err.Error()
 	case errors.Is(err, errCourierSkipped):
@@ -809,9 +875,36 @@ func (b *bell) spent() {
 	// ALWAYS, not only when this process queued the line: a holder that
 	// restarted has no memory of it, and the report must not keep saying a
 	// bell waits.
+	var old codexState
+	t, canTake := b.s.d.Notify.(takesBack)
+	if canTake {
+		old = t.queuedLine()
+	}
 	if h, ok := b.s.d.Notify.(holdsUntilRead); ok && h.HoldsUntilRead() {
 		h.Read(b.s.d.Endpoint)
 	}
+	if old.Queued != "" {
+		go b.takeOld(t, old)
+	}
+}
+
+// takeOld deletes a line that asks for mail already read. An agent that reads in
+// the middle of a turn leaves the line in Codex's queue, and after a long turn
+// each such line ran as one more turn that found nothing.
+//
+// ONLY WHEN THE BROKER COUNTS NO UNREAD MAIL. A read that missed a message looks
+// like an empty queue, and a peek leaves the mail where it is; in both the line
+// is still wanted. The line was known BEFORE the count, so every message it was
+// queued for is covered by it. Mail that comes after the count queues a line of
+// its own, with another id. It runs beside the read and never delays it.
+func (b *bell) takeOld(t takesBack, line codexState) {
+	if b.s.d.Unread == nil {
+		return
+	}
+	if n, err := b.s.d.Unread(b.s.d.Endpoint); err != nil || n != 0 {
+		return
+	}
+	t.takeBack(b.s.d.Endpoint, line)
 }
 
 // laterNames is who a later try may name, or nil when it may name no one.
@@ -1012,8 +1105,16 @@ func (b *bell) roll(now time.Time) {
 	if h := now.Unix() / 3600; h != b.hourBucket {
 		b.hourBucket, b.hourN = h, 0
 		// A new hour is a fresh start, and the trip is part of what resets.
-		b.tripped = false
+		b.tripped, b.slowSaid = false, false
 	}
+}
+
+// slowWait is how long a bell over the hourly cap must still wait: until
+// slowGap has passed since the last ring, or until the hour turns if that comes
+// first. Called under the lock.
+func (b *bell) slowWait(now time.Time) time.Duration {
+	turn := time.Unix((b.hourBucket+1)*3600, 0)
+	return min(b.lastRing.Add(slowGap).Sub(now), turn.Sub(now))
 }
 
 // tableInt reads one of the three bell keys the config table holds. A value the

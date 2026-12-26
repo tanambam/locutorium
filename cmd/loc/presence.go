@@ -904,6 +904,9 @@ type bellState struct {
 	// that still holds the bell answers `held` at every recheck, and "since"
 	// is when it first said so, not when it last did.
 	heldSince string
+
+	// slow says that the seat's bell is over its hourly cap now.
+	slow bool
 }
 
 // words is the field as the row prints it.
@@ -921,9 +924,23 @@ type bellState struct {
 // the bell and is waiting until it is safe to deliver it. "Not answered" and
 // "none rang" would both send the operator after a broken bell that is not
 // broken, so the row says who holds it and since when.
+//
+// A SLOW BELL SAYS SO, whatever its last try came to: mail that waits a few
+// minutes for a ring is then expected.
 func (s bellState) words() string {
+	if s.slow {
+		return s.state() + "; the bell is slow: over the hourly cap, one ring in 5 minutes"
+	}
+	return s.state()
+}
+
+// state is words without the slow state.
+func (s bellState) state() string {
 	if !s.stopped && s.result == "held" {
 		return fmt.Sprintf("mail unread, held by the seat's receiver since %s", s.heldSince)
+	}
+	if !s.stopped && s.result == "slowed" {
+		return fmt.Sprintf("mail unread, no ring at %s, retry pending", s.ts)
 	}
 	if !s.stopped && s.result == "skipped" {
 		return fmt.Sprintf("mail unread, bell %s at %s, retry pending", s.lastWords(), s.ts)
@@ -1004,6 +1021,7 @@ func bellStreaks(rows []*model.Registration) map[string]bellState {
 	}
 	streak := map[string]bellState{}
 	lastRead := map[string]time.Time{}
+	slow, now := map[string]bool{}, time.Now()
 	for _, ev := range events {
 		at, ok := ev.At()
 		if !ok {
@@ -1026,6 +1044,8 @@ func bellStreaks(rows []*model.Registration) map[string]bellState {
 				}
 			}
 			streak[ev.Seat] = next
+		case ev.SlowAt(now):
+			slow[ev.Seat] = true
 		case ev.Seat != "" && ev.Status == "bell-gave-up":
 			s := streak[ev.Seat]
 			s.stopped, s.of, s.ts = true, ev.After, ev.TS
@@ -1063,6 +1083,7 @@ func bellStreaks(rows []*model.Registration) map[string]bellState {
 		if lastRead[r.Endpoint].After(at) {
 			continue
 		}
+		s.slow = slow[r.Endpoint]
 		out[r.Endpoint] = s
 	}
 	return out

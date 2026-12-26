@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	model "github.com/tdebasis/locutorium/internal/presence"
 )
@@ -555,5 +556,38 @@ func TestStatusShowsASkippedBellAsPending(t *testing.T) {
 		"bell skipped (courier rate-limited) at 2026-01-15T22:47:36Z, retry pending"
 	if got := seatRow(t, d, "workshop.scribe"); got != want {
 		t.Errorf("row = %q\nwant  %q", got, want)
+	}
+}
+
+// bellSlowLine is the line a seat's server writes when the seat's hourly cap is
+// spent.
+func bellSlowLine(seat string, at, until time.Time) string {
+	return `{"seat":"` + seat + `","status":"bell-slow","ts":"` + at.UTC().Format(time.RFC3339) +
+		`","reason":"slow","until":"` + until.UTC().Format(time.RFC3339) + `"}`
+}
+
+// A SLOW BELL SAYS SO while its hour lasts, and not a second longer.
+func TestStatus_ASlowBellSaysSo(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		until time.Duration
+		want  string
+	}{
+		{"now", time.Hour, "; the bell is slow: over the hourly cap, one ring in 5 minutes"},
+		{"over", -time.Second, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := newPresenceDeployment(t)
+			wholeSeat(t, d, "workshop.scribe")
+			now := time.Now()
+			ts := now.UTC().Format(time.RFC3339)
+			seedDayLog(t, d, now.UTC().Format("2006-01-02"),
+				bellSlowLine("workshop.scribe", now.Add(-2*time.Second), now.Add(c.until)),
+				bellTryLine("workshop.scribe", ts, 1, 3, "slowed", "slow"))
+			want := "workshop.scribe: row ok, queue ok, mail unread, no ring at " + ts + ", retry pending" + c.want
+			if got := seatRow(t, d, "workshop.scribe"); got != want {
+				t.Errorf("row = %q\nwant  %q", got, want)
+			}
+		})
 	}
 }
