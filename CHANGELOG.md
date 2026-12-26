@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.25](https://github.com/tanambam/locutorium/compare/v0.0.24...v0.0.25) (2026-12-25)
+
+
+### Bug Fixes
+
+* **bells:** a skipped courier, a named seat and a fresh Codex conversation all get their bell ([#275](https://github.com/tanambam/locutorium/issues/275)) ([9b24685](https://github.com/tanambam/locutorium/commit/9b24685229cc3e2fb5be411033f9ca35b9c2bfb4))
+
 ## [0.0.24](https://github.com/tanambam/locutorium/compare/v0.0.23...v0.0.24) (2026-12-21)
 
 
