@@ -140,7 +140,7 @@ func LogRead(uid, by string, at time.Time) {
 //
 // EVERY TRY IS WRITTEN DOWN, and the result never changes the counting. `try`
 // and `of` say where this try sits in the streak; `result` is one of `rang`,
-// `refused`, `suppressed`, `failed` and `held`. A `held` try is the one the
+// `refused`, `suppressed`, `failed`, `held`, `skipped` and `slowed`. A `held` try is the one the
 // counting reads: it uses none of the streak's tries, and its `try` is the
 // number of the try it stands in for (#228). A reader that wants to know whether a
 // bell was rung again after one that did not get through reads it here: before
@@ -210,6 +210,26 @@ func LogBellGaveUp(seat string, after, rang int, last string, at time.Time) {
 		After:  after,
 		Rang:   rang,
 		Last:   last,
+	})
+}
+
+// LogBellSlow records that a seat's bell has spent its hourly cap. From here
+// until `until`, the turn of the hour, the seat is rung at most once in five
+// minutes. It is written once in the hour, so a sender can be told that its
+// message may wait for a ring.
+func LogBellSlow(seat, reason string, until, at time.Time) {
+	LogEvent(at, struct {
+		Seat   string `json:"seat"`
+		Status string `json:"status"`
+		TS     string `json:"ts"`
+		Reason string `json:"reason"`
+		Until  string `json:"until"`
+	}{
+		Seat:   seat,
+		Status: "bell-slow",
+		TS:     at.UTC().Format(tsLayout),
+		Reason: reason,
+		Until:  until.UTC().Format(tsLayout),
 	})
 }
 

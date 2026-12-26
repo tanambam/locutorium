@@ -78,7 +78,7 @@ durable; listeners reconnect.
 | `send_requires_attendance` | `no` | *say-semantics*: refuse a send to an endpoint that is not attending, so the sender learns at the only moment it can act |
 | `wake_window_seconds` | `5` | how long the seat's server coalesces arrivals before it rings |
 | `wake_breaker_per_minute` | `6` | max wakes per endpoint per minute; excess is suppressed, loudly, and nothing is lost |
-| `wake_breaker_per_hour` | `60` | the hourly cap |
+| `wake_breaker_per_hour` | `60` | rings per clock hour; over it a seat with mail is rung once in five minutes until the hour turns |
 | `wake_retry_seconds` | `60` | the fixed gap between one try of a seat's bell and the next |
 | `wake_tries` | `3` | how many times a bell tries while mail is unread, before it gives up |
 | `wake_held_recheck_seconds` | `300` | the gap before a bell asks again after the seat's receiver answered that it holds the bell |
@@ -215,10 +215,12 @@ A `sent` line with no `read` line under the same `uid` is a message nobody has c
 ```
 
 `bell-try` is ONE TRY of the seat's bell. `try` and `of` place it in its streak, and `result` is one
-of `rang`, `refused`, `suppressed`, `failed`, `held` and `skipped`. A try that rang carries no
+of `rang`, `refused`, `suppressed`, `failed`, `held`, `skipped` and `slowed`. A try that rang carries no
 `reason`. A receiver can hold a bell, and a courier can skip a bell during its rate limit. Both
 leave the try available and preserve the breaker budget. A skipped bell waits for the ordinary
 retry interval. The recorded `try` is the number that will be used again.
+A `slowed` bell came too early after the last ring of a seat that is over its hourly cap; it leaves the
+try available too. `bell-slow` is written once in such an hour, and `until` says when the hour ends.
 
 `bell-gave-up` closes a streak that used all its tries. `rang` is how many of them reached the
 pane, and it is written even when it is 0. `last` is the final try's result. A bell that rang and

@@ -1315,7 +1315,8 @@ func TestBell_CourierRateLimitPreservesChargeAndRetry(t *testing.T) {
 
 	now = now.Add(courierWindow)
 	sch.run(t, 0)
-	want := []string{"1/1 skipped", "1/1 rang", "gave-up/1 rang=1 last=rang"}
+	// The cap here is one ring an hour, so this ring also begins the slow state.
+	want := []string{"1/1 skipped", "bell-slow", "1/1 rang", "gave-up/1 rang=1 last=rang"}
 	if got := results(t, dir); !sameStrings(got, want) {
 		t.Errorf("the retry after the limit lifted: %v, want %v", got, want)
 	}

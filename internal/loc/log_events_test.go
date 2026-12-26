@@ -310,3 +310,26 @@ func TestASendLandsInTheDayItWasStamped(t *testing.T) {
 		}
 	}
 }
+
+// THE SLOW STATE ENDS WITH ITS HOUR, and it is one seat's alone.
+func TestBellSlow_IsOneSeatsAndEndsAtItsHour(t *testing.T) {
+	t.Setenv("LOC_HOME", t.TempDir())
+	at := time.Date(2026, 1, 14, 9, 40, 0, 0, time.UTC)
+	turn := time.Date(2026, 1, 14, 10, 0, 0, 0, time.UTC)
+	LogBellSlow("workshop.scribe", "slow", turn, at)
+	for _, c := range []struct {
+		name, seat string
+		now        time.Time
+		want       bool
+	}{
+		{"in the hour", "workshop.scribe", at.Add(time.Minute), true},
+		{"at the turn", "workshop.scribe", turn, false},
+		{"another seat", "workshop.clerk", at.Add(time.Minute), false},
+		{"the next day", "workshop.scribe", at.Add(24 * time.Hour), false},
+	} {
+		until, got := BellSlow(c.seat, c.now)
+		if got != c.want || (got && until != "2026-01-14T10:00:00Z") {
+			t.Errorf("%s: slow=%v until %q, want %v", c.name, got, until, c.want)
+		}
+	}
+}

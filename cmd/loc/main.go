@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"regexp"
 	"syscall"
+	"time"
 
 	"github.com/tdebasis/locutorium/internal/config"
 	"github.com/tdebasis/locutorium/internal/loc"
@@ -406,6 +407,11 @@ func send(p provider.Provider, w io.Writer, to, body string) error {
 	// uid, and a sender that was never told the uid would have to match on a
 	// body to find out whether anybody took what it sent.
 	fmt.Fprintf(w, "sent → queue.%s uid=%s\n", to, e.ID)
+	// A SECOND LINE ONLY WHEN THE BELL IS SLOW. The message is queued all the
+	// same; what the sender cannot see is that the ring for it may be late.
+	if until, slow := loc.BellSlow(to, time.Now()); slow {
+		fmt.Fprintf(w, "note: the bell of %s is slow: over the hourly cap, one ring in 5 minutes until %s\n", to, until)
+	}
 	return nil
 }
 

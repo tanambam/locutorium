@@ -52,6 +52,40 @@ type Event struct {
 	// than reading the absent `rang` as a 0.
 	Rang int    `json:"rang,omitempty"`
 	Last string `json:"last,omitempty"`
+
+	// `until` is on the `bell-slow` line alone: when the slow state ends.
+	Until string `json:"until,omitempty"`
+}
+
+// SlowAt reports whether the event says that its seat's bell is slow at now.
+func (e Event) SlowAt(now time.Time) bool {
+	if e.Seat == "" || e.Status != "bell-slow" {
+		return false
+	}
+	at, ok := e.At()
+	until, err := time.Parse(time.RFC3339, e.Until)
+	return ok && err == nil && !now.Before(at.Truncate(time.Second)) && now.Before(until)
+}
+
+// BellSlow reports whether seat's bell is slow at now, and until when. It
+// reads one day file, because the state ends with the clock hour. A record that
+// cannot be read says nothing, so the answer is then no.
+//
+// A seat that started again within the hour counts from zero, and the line of
+// its earlier server still stands. The answer can then say slow for a bell that
+// is not.
+func BellSlow(seat string, now time.Time) (until string, slow bool) {
+	raw, err := os.ReadFile(filepath.Join(LogDir(), now.UTC().Format("2006-01-02")+".jsonl"))
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		var ev Event
+		if strings.Contains(line, `"bell-slow"`) && json.Unmarshal([]byte(line), &ev) == nil && ev.Seat == seat && ev.SlowAt(now) {
+			until, slow = ev.Until, true
+		}
+	}
+	return until, slow
 }
 
 // At is the event's own stamp. The second return is false when the line

@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	model "github.com/tdebasis/locutorium/internal/presence"
 )
@@ -56,6 +57,34 @@ func TestSend_PutsTheMessageInTheQueueAndPrintsTheShippedLine(t *testing.T) {
 				t.Errorf("a read at %s did not find the message; it said:\n%s", e1, got)
 			}
 		})
+	}
+}
+
+// ONE LINE MORE FOR A SEAT WHOSE BELL IS SLOW. The message is queued all the
+// same; the sender learns that the ring for it may be late.
+func TestSend_SaysThatTheBellIsSlow(t *testing.T) {
+	p := newPresence(t)
+	p.as(t, "host")
+	subscribeSeat(t, e1, os.Getpid(), "claude", testClientVersion)
+	if out := sendAs(t, "host", e1, "first"); strings.Contains(out, "note:") {
+		t.Errorf("send printed %q for a seat whose bell is not slow", out)
+	}
+	now := time.Now()
+	day := filepath.Join(p.home, "run", "log", now.UTC().Format("2006-01-02")+".jsonl")
+	f, err := os.OpenFile(day, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(bellSlowLine(e1, now, now.Add(time.Hour)) + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	out := sendAs(t, "host", e1, "second")
+	if !strings.HasPrefix(out, "sent → queue."+e1+" uid=") || !strings.Contains(out, "\nnote: the bell of "+e1+" is slow") {
+		t.Errorf("send printed %q; want the shipped line and a note that the bell is slow", out)
+	}
+	if got := readAs(t, e1); !strings.Contains(got, "second") {
+		t.Errorf("the message is not in the queue; a read said:\n%s", got)
 	}
 }
 
