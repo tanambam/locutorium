@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.26](https://github.com/tanambam/locutorium/compare/v0.0.25...v0.0.26) (2026-12-26)
+
+
+### Bug Fixes
+
+* **bells:** the bell slows instead of stopping, and takes back an old Codex line ([#277](https://github.com/tanambam/locutorium/issues/277)) ([6fe76c7](https://github.com/tanambam/locutorium/commit/6fe76c7e6b3b731c86b78ff3c694320dcfecd915))
+
 ## [0.0.25](https://github.com/tanambam/locutorium/compare/v0.0.24...v0.0.25) (2026-12-25)
 
 
