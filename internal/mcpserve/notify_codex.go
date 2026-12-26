@@ -219,6 +219,37 @@ func (n *codexNotifier) Read(endpoint string) {
 	writeCodexState(endpoint, st)
 }
 
+// queuedLine is the line this process queued last and has not been told is
+// spent. Its Queued is "" when there is none.
+func (n *codexNotifier) queuedLine() codexState {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.pending
+}
+
+// takeBack deletes one line the bell itself queued, so that it does not start a
+// turn that finds no mail. IT NAMES THE BELL'S OWN LINE BY ID, never another
+// one: a person's own queued text stays. A line that cannot be taken back costs
+// the one empty turn, so it is logged and not tried again.
+func (n *codexNotifier) takeBack(endpoint string, line codexState) {
+	query := n.query
+	if query == nil {
+		query = withCodexQueries
+	}
+	var gone bool
+	err := query(line.Binary, func(q codexQueries) error {
+		var err error
+		gone, err = q.deleteQueued(line.Thread, line.Queued)
+		return err
+	})
+	switch {
+	case err != nil:
+		n.log(fmt.Sprintf("bell %s could not take back its old line %s", endpoint, line.Queued))
+	case gone:
+		n.log(fmt.Sprintf("bell %s took back its old line %s: the mail is read", endpoint, line.Queued))
+	}
+}
+
 func (n *codexNotifier) fail(endpoint, reason string) error {
 	n.mu.Lock()
 	st, _ := readCodexState(endpoint)

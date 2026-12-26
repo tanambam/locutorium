@@ -249,13 +249,15 @@ func scriptedCodexProxy(t *testing.T, replies map[string]string) (*codexProxy, f
 	}
 }
 
-func TestCodexProxySendsOnlyReadOnlyQuestions(t *testing.T) {
+func TestCodexProxyRefusesCallsItDoesNotNeed(t *testing.T) {
 	proxy, observed := scriptedCodexProxy(t, map[string]string{"thread/loaded/list": `{"data":[]}`})
 	if err := proxy.initialize(); err != nil {
 		t.Fatal(err)
 	}
-	if err := proxy.call("turn/start", nil, nil); !errors.Is(err, errCodexQuery) {
-		t.Fatalf("write method returned %v", err)
+	for _, method := range []string{"turn/start", "thread/queue/add", "thread/queue/start", "thread/queue/update", "thread/queue/reorder"} {
+		if err := proxy.call(method, nil, nil); !errors.Is(err, errCodexQuery) {
+			t.Fatalf("%s returned %v", method, err)
+		}
 	}
 	if _, err := (codexQueries{call: proxy.call}).loaded(); err != nil {
 		t.Fatal(err)

@@ -231,6 +231,13 @@ type holdsUntilRead interface {
 	Read(endpoint string)
 }
 
+// takesBack is a notifier that can delete a line it queued and Codex has not
+// used yet.
+type takesBack interface {
+	queuedLine() codexState
+	takeBack(endpoint string, line codexState)
+}
+
 type rechecksCodex interface {
 	recheckCodex() codexHoldDecision
 }
@@ -868,9 +875,36 @@ func (b *bell) spent() {
 	// ALWAYS, not only when this process queued the line: a holder that
 	// restarted has no memory of it, and the report must not keep saying a
 	// bell waits.
+	var old codexState
+	t, canTake := b.s.d.Notify.(takesBack)
+	if canTake {
+		old = t.queuedLine()
+	}
 	if h, ok := b.s.d.Notify.(holdsUntilRead); ok && h.HoldsUntilRead() {
 		h.Read(b.s.d.Endpoint)
 	}
+	if old.Queued != "" {
+		go b.takeOld(t, old)
+	}
+}
+
+// takeOld deletes a line that asks for mail already read. An agent that reads in
+// the middle of a turn leaves the line in Codex's queue, and after a long turn
+// each such line ran as one more turn that found nothing.
+//
+// ONLY WHEN THE BROKER COUNTS NO UNREAD MAIL. A read that missed a message looks
+// like an empty queue, and a peek leaves the mail where it is; in both the line
+// is still wanted. The line was known BEFORE the count, so every message it was
+// queued for is covered by it. Mail that comes after the count queues a line of
+// its own, with another id. It runs beside the read and never delays it.
+func (b *bell) takeOld(t takesBack, line codexState) {
+	if b.s.d.Unread == nil {
+		return
+	}
+	if n, err := b.s.d.Unread(b.s.d.Endpoint); err != nil || n != 0 {
+		return
+	}
+	t.takeBack(b.s.d.Endpoint, line)
 }
 
 // laterNames is who a later try may name, or nil when it may name no one.

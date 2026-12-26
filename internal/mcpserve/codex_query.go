@@ -171,6 +171,17 @@ func (q codexQueries) queued(id string) ([]string, error) {
 	return ids, nil
 }
 
+// deleteQueued takes one line out of the conversation's queue, by the id Codex
+// gave when it was queued. False means it was not there: Codex has used it.
+func (q codexQueries) deleteQueued(id, line string) (bool, error) {
+	var reply struct{ Deleted *bool }
+	err := q.call("thread/queue/delete", map[string]string{"threadId": id, "queuedSubmissionId": line}, &reply)
+	if err != nil || reply.Deleted == nil {
+		return false, errCodexQuery
+	}
+	return *reply.Deleted, nil
+}
+
 func codexPages[T any](q codexQueries, method, id string) ([]T, error) {
 	params := map[string]string{}
 	if id != "" {
@@ -248,7 +259,8 @@ func withCodexQueries(bin string, ask func(codexQueries) error) error {
 }
 
 // The Codex proxy passes WebSocket frames over its own stdin and stdout. It
-// is a short-lived, read-only client. Daemon error text never leaves it.
+// is a short-lived client. It reads, and the one thing it can change is to take
+// a line out of a queue (deleteQueued). Daemon error text never leaves it.
 type codexProxy struct {
 	in  io.Writer
 	out *bufio.Reader
@@ -281,7 +293,7 @@ func (p *codexProxy) initialize() error {
 
 func (p *codexProxy) call(method string, params any, out any) error {
 	switch method {
-	case "initialize", "thread/loaded/list", "thread/read", "thread/queue/list":
+	case "initialize", "thread/loaded/list", "thread/read", "thread/queue/list", "thread/queue/delete":
 	default:
 		return errCodexQuery
 	}

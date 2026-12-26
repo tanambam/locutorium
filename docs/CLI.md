@@ -828,7 +828,10 @@ reaches it there.
   queued, or when it cannot verify the result. Once an idle conversation has used the line without
   reading, the first reminder can ring at the next recheck. Further reminders without new mail wait
   at least 30 minutes. New mail checks at once and can ring if the prior line has been used. The
-  `read` tool or an empty mail queue ends the hold. A line waiting longer than
+  `read` tool or an empty mail queue ends the hold. If the agent read its mail before Codex used the
+  line, Locutorium deletes that line, by its own id, once the broker counts no unread mail; no other
+  queued text is touched. A Codex that cannot delete it runs one turn that finds nothing. A line
+  waiting longer than
   `codex_hold_warn_minutes` is written once to the delivery log and shown by `loc status`.
 - **Folder addresses follow a fresh conversation.** Locutorium resolves links and looks for exactly
   one loaded root conversation in the directory. It excludes subagents and ephemeral conversations.
